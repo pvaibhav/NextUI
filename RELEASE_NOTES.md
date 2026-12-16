@@ -1,10 +1,10 @@
-# v6.15.0-pvaibhav.5
+# v6.15.0-pvaibhav.6
 
-This release refines the gameplay performance and battery optimisations from `v6.15.0-pvaibhav.4` and extends them to Ambient LED mode.
+This release adds variable refresh rate (VRR) support for Anbernic H700 devices running BaseOS 1.6.x.
 
-- **Lower overhead with Ambient LEDs:** Ambient LED mode now uses much less CPU and updates lights more smoothly without forcing extra frame conversions during gameplay.
-- **Smoother video, rewind, and loading:** Further cuts per-frame graphics overhead, speeds up zipped ROM loading and rewind, and reduces background Wi-Fi check overhead.
-- **Reliability fixes:** Fixes rare LED state races with the battery monitor, prevents stale cached shaders after edits, and ensures clean letterbox borders on all screens.
+- **Automatic panel refresh matching.** When **Core Sync** is set to **Auto** and HDMI is disconnected, `minarch` locks the LCD refresh rate to each emulator core's native frame rate whenever it falls within the panel's supported range. This removes frame pacing stutter on NTSC, PAL, and non-60 Hz games without relying on audio resampling.
+- **Clean recovery and sleep handling.** NextUI restores the stock panel refresh rate when exiting a game, switching **Core Sync** away from **Auto**, or starting up after a crash. It re-applies the matched refresh rate after sleep and when a core changes video timing.
+- **Unchanged on other setups.** Devices without `/sys/kernel/baseos_panel`, older BaseOS builds, TrimUI devices, and HDMI sessions keep the existing sync behaviour.
 
 On an existing fork install, open **Updater (pvaibhav)** and choose **Quick Update**. Choose **Full Update** if you also want to install Extras.
 

@@ -23,6 +23,7 @@ See the [release notes](RELEASE_NOTES.md) for what to expect after updating.
 
 Included in this fork:
 
+- **Variable refresh rate (VRR).** On Anbernic H700 devices running BaseOS 1.6.x, `minarch` matches the LCD refresh rate to each core's native frame rate when **Core Sync** is set to **Auto** and HDMI is disconnected.
 - **Minarch performance optimisations.** `minarch`, the app that runs your games, uses less power during gameplay so your handheld can run cooler and last longer on a charge.
 - **LUT-based display calibration.** Per-device 1D lookup tables correct display colours towards sRGB.
   Bundled profiles cover the TrimUI Brick Pro and Anbernic RG40XXV, RG34XXSP, and RGSP.

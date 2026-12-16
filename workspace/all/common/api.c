@@ -96,6 +96,147 @@ static struct GFX_Context
 
 int hdmi_active = 0;
 
+#define BASEOS_PANEL_DIR "/sys/kernel/baseos_panel"
+static int refresh_probed = 0;
+static int refresh_fd = -1;
+static int refresh_target_mhz = 0;
+static int active_refresh_mhz = 0;
+static double active_screen_fps = 0.0;
+static GFX_RefreshCaps refresh_caps;
+
+static int read_sysfs_int(const char *path, int *out)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return 0;
+	char buf[32];
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return 0;
+	buf[n] = '\0';
+	char *end = NULL;
+	long val = strtol(buf, &end, 10);
+	if (end == buf || val < 0 || val > 1000000)
+		return 0;
+	*out = (int)val;
+	return 1;
+}
+
+FALLBACK_IMPLEMENTATION void PLAT_onRefreshChanged(double fps)
+{
+	(void)fps;
+}
+
+static void set_active_refresh_mhz(int mhz)
+{
+	active_refresh_mhz = mhz;
+	active_screen_fps = (double)mhz / 1000.0;
+	PLAT_onRefreshChanged(active_screen_fps);
+}
+
+FALLBACK_IMPLEMENTATION int PLAT_getRefreshCaps(GFX_RefreshCaps *caps)
+{
+	if (!refresh_probed)
+	{
+		refresh_probed = 1;
+		memset(&refresh_caps, 0, sizeof(refresh_caps));
+		int lo = 0, hi = 0, def = 0;
+		if (read_sysfs_int(BASEOS_PANEL_DIR "/min_mhz", &lo) &&
+		    read_sysfs_int(BASEOS_PANEL_DIR "/max_mhz", &hi) &&
+		    read_sysfs_int(BASEOS_PANEL_DIR "/stock_mhz", &def) &&
+		    lo > 0 && hi >= lo && def > 0)
+		{
+			refresh_fd = open(BASEOS_PANEL_DIR "/refresh_mhz", O_RDWR | O_CLOEXEC);
+			if (refresh_fd >= 0)
+			{
+				refresh_caps.available = 1;
+				refresh_caps.min_mhz = lo;
+				refresh_caps.max_mhz = hi;
+				refresh_caps.default_mhz = def;
+			}
+		}
+	}
+	else if (caps && refresh_caps.available)
+	{
+		int lo = 0, hi = 0;
+		if (read_sysfs_int(BASEOS_PANEL_DIR "/min_mhz", &lo) &&
+		    read_sysfs_int(BASEOS_PANEL_DIR "/max_mhz", &hi) &&
+		    lo > 0 && hi >= lo)
+		{
+			refresh_caps.min_mhz = lo;
+			refresh_caps.max_mhz = hi;
+		}
+	}
+
+	if (caps)
+	{
+		*caps = refresh_caps;
+		if (hdmi_active)
+			caps->available = 0;
+	}
+	return (!hdmi_active && refresh_caps.available) ? 1 : 0;
+}
+
+FALLBACK_IMPLEMENTATION int PLAT_getRefreshMhz(void)
+{
+	if (!PLAT_getRefreshCaps(NULL) || refresh_fd < 0)
+		return 0;
+	char buf[32];
+	ssize_t n = pread(refresh_fd, buf, sizeof(buf) - 1, 0);
+	if (n <= 0)
+		return 0;
+	buf[n] = '\0';
+	char *end = NULL;
+	long mhz = strtol(buf, &end, 10);
+	if (end == buf || mhz <= 0 || mhz > 1000000)
+		return 0;
+	set_active_refresh_mhz((int)mhz);
+	return (int)mhz;
+}
+
+FALLBACK_IMPLEMENTATION int PLAT_setRefreshMhz(int rate_mhz)
+{
+	(void)PLAT_getRefreshCaps(NULL);
+	if (!refresh_caps.available || refresh_fd < 0 || rate_mhz < 0)
+		return -1;
+	if (rate_mhz == 0)
+	{
+		if (refresh_target_mhz == 0 &&
+		    (active_refresh_mhz == 0 || active_refresh_mhz == refresh_caps.default_mhz))
+			return refresh_caps.default_mhz;
+		if (pwrite(refresh_fd, "0\n", 2, 0) < 0)
+			return -1;
+		refresh_target_mhz = 0;
+		set_active_refresh_mhz(refresh_caps.default_mhz);
+		int actual = PLAT_getRefreshMhz();
+		return actual > 0 ? actual : refresh_caps.default_mhz;
+	}
+	if (hdmi_active || rate_mhz < refresh_caps.min_mhz || rate_mhz > refresh_caps.max_mhz)
+		return -1;
+	if (rate_mhz == refresh_target_mhz && active_refresh_mhz > 0)
+		return active_refresh_mhz;
+
+	char buf[32];
+	int len = snprintf(buf, sizeof(buf), "%d\n", rate_mhz);
+	if (len <= 0 || pwrite(refresh_fd, buf, (size_t)len, 0) < 0)
+		return -1;
+
+	refresh_target_mhz = rate_mhz;
+	set_active_refresh_mhz(rate_mhz);
+	int actual = PLAT_getRefreshMhz();
+	return actual > 0 ? actual : rate_mhz;
+}
+
+double GFX_getScreenFps(void)
+{
+	if (hdmi_active)
+		return 60.0;
+	if (active_screen_fps > 0.0)
+		return active_screen_fps;
+	return SCREEN_FPS;
+}
+
 static SDL_Rect asset_rects[ASSET_COUNT];
 static uint32_t asset_rgbs[ASSET_COLORS];
 static SDL_Rect input_rects[INPUT_COUNT];
@@ -420,7 +561,10 @@ SDL_Surface *GFX_init(int mode)
 	SetHDMI(hdmi_active);
 
 	// The refresh rate can depend on the detected panel and active output.
-	current_fps = SCREEN_FPS;
+	// Restore stock if a prior process crashed while holding a custom VRR rate.
+	PLAT_getRefreshMhz();
+	PLAT_setRefreshMhz(0);
+	current_fps = GFX_getScreenFps();
 
 	gfx.screen = PLAT_initVideo();
 	gfx.vsync = VSYNC_STRICT;
@@ -591,6 +735,14 @@ void GFX_quit(void)
 
 	GFX_freeAAScaler();
 
+	if (refresh_target_mhz != 0)
+		PLAT_setRefreshMhz(0);
+	if (refresh_fd >= 0)
+	{
+		close(refresh_fd);
+		refresh_fd = -1;
+	}
+
 	PLAT_quitVideo();
 }
 
@@ -633,6 +785,19 @@ static int fps_buffer_index = 0;
 void GFX_startFrame(void)
 {
 	frame_start = SDL_GetTicks();
+}
+
+void GFX_resetFrameStats(double expected_fps)
+{
+	double fps = expected_fps > 0.0 ? expected_fps : GFX_getScreenFps();
+	current_fps = fps;
+	perf.fps = fps;
+	perf.avg_frame_ms = 1000.0 / fps;
+	perf.max_frame_ms = perf.avg_frame_ms;
+	perf.frame_drops = 0;
+	fps_counter = 0;
+	fps_buffer_index = 0;
+	per_frame_start = SDL_GetPerformanceCounter();
 }
 
 static uint32_t GFX_extract_average_color(const void *data, unsigned width, unsigned height, size_t pitch, int is_rgb565)
@@ -815,7 +980,8 @@ void GFX_flip(SDL_Surface *screen)
 
 	// Stats logic
 	double frame_ms = elapsed_time_s * 1000.0;
-	double target_ms = 1000.0 / SCREEN_FPS;
+	double screen_fps = GFX_getScreenFps();
+	double target_ms = 1000.0 / screen_fps;
 	perf.jitter = fabs(frame_ms - target_ms);
 	
 	if (frame_ms > target_ms * 1.1) {
@@ -823,8 +989,8 @@ void GFX_flip(SDL_Surface *screen)
 		//LOG_warn("GFX_flip: Frame drop detected! Frame time: %.2f ms (target: %.2f ms)\n", frame_ms, target_ms);
 	}
 
-	if (tempfps < SCREEN_FPS * 0.8 || tempfps > SCREEN_FPS * 1.2)
-		tempfps = SCREEN_FPS;
+	if (tempfps < screen_fps * 0.8 || tempfps > screen_fps * 1.2)
+		tempfps = screen_fps;
 
 	fps_buffer[fps_buffer_index] = tempfps;
 	frame_time_buffer[fps_buffer_index] = frame_ms;
@@ -873,7 +1039,8 @@ void GFX_GL_Swap()
 
 	// Stats logic
 	double frame_ms = elapsed_time_s * 1000.0;
-	double target_ms = 1000.0 / SCREEN_FPS;
+	double screen_fps = GFX_getScreenFps();
+	double target_ms = 1000.0 / screen_fps;
 	perf.jitter = fabs(frame_ms - target_ms);
 	
 	if (frame_ms > target_ms * 1.1) {
@@ -881,8 +1048,8 @@ void GFX_GL_Swap()
 		//LOG_warn("GFX_GL_Swap: Frame drop detected! Frame time: %.2f ms (target: %.2f ms)\n", frame_ms, target_ms);
 	}
 
-	if (tempfps < SCREEN_FPS * 0.8 || tempfps > SCREEN_FPS * 1.2)
-		tempfps = SCREEN_FPS;
+	if (tempfps < screen_fps * 0.8 || tempfps > screen_fps * 1.2)
+		tempfps = screen_fps;
 
 	fps_buffer[fps_buffer_index] = tempfps;
 	frame_time_buffer[fps_buffer_index] = frame_ms;
@@ -932,7 +1099,7 @@ void GFX_sync(void)
 void GFX_flip_fixed_rate(SDL_Surface *screen, double target_fps)
 {
 	if (target_fps == 0.0)
-		target_fps = SCREEN_FPS;
+		target_fps = GFX_getScreenFps();
 	double frame_budget_ms = 1000.0 / target_fps;
 
 	static int64_t frame_index = -1;
@@ -1050,8 +1217,9 @@ void GFX_flip_fixed_rate(SDL_Surface *screen, double target_fps)
 void GFX_delay(void)
 {
 	uint32_t frame_duration = SDL_GetTicks() - frame_start;
-	if (frame_duration < ((1 / SCREEN_FPS) * 1000))
-		SDL_Delay(((1 / SCREEN_FPS) * 1000) - frame_duration);
+	double screen_fps = GFX_getScreenFps();
+	if (frame_duration < ((1 / screen_fps) * 1000))
+		SDL_Delay(((1 / screen_fps) * 1000) - frame_duration);
 }
 
 FALLBACK_IMPLEMENTATION int PLAT_supportsOverscan(void) { return 0; }
@@ -3233,7 +3401,7 @@ void SND_init(double sample_rate, double frame_rate)
 
 	LOG_info("We now have audio device #%d\n", snd.device_id);
 
-	snd.frame_count = ((float)spec_out.freq / SCREEN_FPS) * 8; // buffer size based on sample rate out (times 12 samples headroom)
+	snd.frame_count = ((float)spec_out.freq / GFX_getScreenFps()) * 8; // buffer size based on sample rate out (times 12 samples headroom)
 	perf.buffer_size = snd.frame_count;
 	resetSrcState = 1;
 	snd.sample_rate_in = sample_rate;
@@ -4412,6 +4580,14 @@ static void PWR_exitSleep(void)
 			VIB_singlePulse(VIB_sleepStrength, VIB_sleepDuration_ms);
 		}
 		PLAT_enableBacklight(1);
+		if (refresh_target_mhz > 0)
+		{
+			int target = refresh_target_mhz;
+			refresh_target_mhz = 0;
+			if (PLAT_setRefreshMhz(target) <= 0)
+				PLAT_getRefreshMhz();
+			GFX_resetFrameStats(GFX_getScreenFps());
+		}
 		SND_overrideMute(1);
 		SetVolume(GetVolume());
 	}

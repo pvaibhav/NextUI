@@ -236,6 +236,7 @@ void Menu_beforeSleep() {
 void Menu_afterSleep() {
 	unlink(AUTO_RESUME_PATH);
 	setOverclock(overclock);
+	sync_ref_dirty = 1;
 }
 
 

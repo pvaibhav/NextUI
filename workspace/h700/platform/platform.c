@@ -29,6 +29,14 @@
 int panel_w = 640;
 int panel_h = 480;
 double panel_fps = 60.0;
+static int panel_fps_overridden = 0;
+
+void PLAT_onRefreshChanged(double fps) {
+	if (fps > 0.0) {
+		panel_fps = fps;
+		panel_fps_overridden = 1;
+	}
+}
 int needs_portrait_sdl = 0;
 int dev_has_lstick = 0;
 int dev_has_rstick = 0;
@@ -211,11 +219,13 @@ static void detect_device(void) {
 		{ "rgcubexx",   59.593 },  // DTB-derived
 		{ "rgsp",       59.5691 }, // Measured
 	};
-	panel_fps = 60.0;
-	for (size_t i = 0; i < sizeof(panel_rates) / sizeof(panel_rates[0]); i++) {
-		if (exactMatch(panel_rates[i].model, device)) {
-			panel_fps = panel_rates[i].fps;
-			break;
+	if (!panel_fps_overridden) {
+		panel_fps = 60.0;
+		for (size_t i = 0; i < sizeof(panel_rates) / sizeof(panel_rates[0]); i++) {
+			if (exactMatch(panel_rates[i].model, device)) {
+				panel_fps = panel_rates[i].fps;
+				break;
+			}
 		}
 	}
 

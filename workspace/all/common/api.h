@@ -672,6 +672,20 @@ void PLAT_quitVideo(void);
 void PLAT_clearVideo(SDL_Surface* screen);
 void PLAT_clearAll(void);
 void PLAT_setVsync(int vsync);
+
+typedef struct {
+	int available;
+	int min_mhz;
+	int max_mhz;
+	int default_mhz;
+} GFX_RefreshCaps;
+
+int PLAT_getRefreshCaps(GFX_RefreshCaps *caps);
+int PLAT_getRefreshMhz(void);
+int PLAT_setRefreshMhz(int rate_mhz);
+void PLAT_onRefreshChanged(double fps);
+double GFX_getScreenFps(void);
+void GFX_resetFrameStats(double expected_fps);
 SDL_Surface* PLAT_resizeVideo(int w, int h, int pitch);
 void PLAT_setSharpness(int sharpness);
 void PLAT_setEffectColor(int color);

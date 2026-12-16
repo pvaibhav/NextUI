@@ -117,6 +117,7 @@ extern int cfg_screenx;
 extern int cfg_screeny;
 extern int overlay;
 extern int sync_ref;
+extern int sync_ref_dirty;
 extern int max_ff_speed;
 extern int overclock;
 

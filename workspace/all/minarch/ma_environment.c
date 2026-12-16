@@ -167,6 +167,8 @@ bool environment_callback(unsigned cmd, void *data) { // copied from picoarch in
 
 			if (core.fps != av->timing.fps || core.sample_rate != av->timing.sample_rate)
 				Audio_requestReset();
+			if (core.fps != av->timing.fps)
+				sync_ref_dirty = 1;
 
 			core.fps = av->timing.fps;
 			core.sample_rate = av->timing.sample_rate;

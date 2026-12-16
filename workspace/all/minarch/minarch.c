@@ -43,6 +43,7 @@ int cfg_screeny = 64;
 int overlay = 0; 
 int use_core_fps = 0;
 int sync_ref = 0;
+int sync_ref_dirty = 0;
 int show_debug = 0;
 int max_ff_speed = 3; // 4x
 int ff_audio = 0;
@@ -215,6 +216,9 @@ int main(int argc , char* argv[]) {
 	Config_readOptions(); // but others load and report options later (eg. nes)
 	Config_readControls(); // restore controls (after the core has reported its defaults)
 
+	// Lock panel refresh before Audio_init so buffer sizing and frame stats match.
+	chooseSyncRef();
+
 	// Mute audio during startup to avoid pops (InitSettings would be logical, but too late)
 	SND_overrideMute(1);
 	Audio_init();
@@ -336,6 +340,11 @@ int main(int argc , char* argv[]) {
 			// The core can consume the change flag and replace the menu's options here.
 			if (has_pending_opt_change && core.update_visibility_callback)
 				core.update_visibility_callback();
+			chooseSyncRef();
+		}
+
+		if (sync_ref_dirty) {
+			sync_ref_dirty = 0;
 			chooseSyncRef();
 		}
 

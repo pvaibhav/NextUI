@@ -33,6 +33,8 @@ sqlite3* play_activity_db_open(void)
         return NULL;
     }
 
+    sqlite3_busy_timeout(game_log_db, 5000);
+
     if (!db_exists) {
         sqlite3_exec(game_log_db,
                      "DROP TABLE IF EXISTS rom;"
@@ -402,14 +404,19 @@ int __db_get_active_closed_activity(sqlite3* game_log_db)
 
 void play_activity_start(char *rom_file_path)
 {
-    //LOG_info("\n:: play_activity_start(%s)\n", rom_file_path);
-    int rom_id = play_activity_transaction_rom_find_by_file_path(rom_file_path, true);
+    sqlite3* game_log_db = play_activity_db_open();
+    if (!game_log_db) {
+        exit(1);
+    }
+    int rom_id = __db_rom_find_by_file_path(game_log_db, rom_file_path, true);
     if (rom_id == ROM_NOT_FOUND) {
+        play_activity_db_close(game_log_db);
         exit(1);
     }
     char *sql = sqlite3_mprintf("INSERT INTO play_activity(rom_id) VALUES(%d);", rom_id);
-    play_activity_db_execute(sql);
+    sqlite3_exec(game_log_db, sql, NULL, NULL, NULL);
     sqlite3_free(sql);
+    play_activity_db_close(game_log_db);
 }
 
 void play_activity_resume(void)

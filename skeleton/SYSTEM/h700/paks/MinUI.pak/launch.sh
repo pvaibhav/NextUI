@@ -68,9 +68,6 @@ if [ -c /dev/mali0 ] && ! grep -q ' /sys/kernel/debug debugfs ' /proc/mounts; th
 	mount -t debugfs -o nodev,noexec,nosuid debugfs /sys/kernel/debug >> "$LAUNCH_LOG" 2>&1
 fi
 
-# clear shadercache unconditionally, until it properly invalidates itself
-rm -rf "$SDCARD_PATH/.shadercache"
-
 h700_init_leds
 
 #######################################

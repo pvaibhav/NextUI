@@ -223,6 +223,15 @@ int extractPragmaParameters(const char *shaderSource, ShaderParam *params, int m
     return paramCount; // number of parameters found
 }
 
+#define SHADER_CACHE_DIR USERDATA_PATH "/.shadercache"
+
+static uint32_t fnv1a_update(uint32_t hash, const char *s) {
+    if (!s) return hash;
+    for (const unsigned char *c = (const unsigned char *)s; *c; c++)
+        hash = (hash ^ *c) * 16777619u;
+    return (hash ^ 0xffu) * 16777619u;
+}
+
 static GLuint load_cached_program(const char* cache_path, const char* cache_key) {
     FILE *f = fopen(cache_path, "rb");
     if (!f) return 0;
@@ -282,7 +291,7 @@ static GLuint link_program(GLuint vertex_shader, GLuint fragment_shader, const c
         GLsizei actual = 0;
         glGetProgramBinary(program, binLen, &actual, &fmt, bin);
         if (actual > 0) {
-            mkdir(SDCARD_PATH "/.shadercache", 0755);
+            mkdir(SHADER_CACHE_DIR, 0755);
             char tmp_path[528];
             snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", cache_path);
             FILE *f = fopen(tmp_path, "wb");
@@ -515,8 +524,10 @@ void init_shader_program(ShaderProgram * shader, const char * path, const char *
 	if (!source) return;
 	loadShaderPragmas(shader, source);
 	uint32_t hash = 2166136261u;
-	for (const unsigned char *c = (const unsigned char *)source; *c; c++)
-		hash = (hash ^ *c) * 16777619u;
+	hash = fnv1a_update(hash, source);
+	hash = fnv1a_update(hash, (const char *)glGetString(GL_VENDOR));
+	hash = fnv1a_update(hash, (const char *)glGetString(GL_RENDERER));
+	hash = fnv1a_update(hash, (const char *)glGetString(GL_VERSION));
 
 	if (shader->shader_p != 0) {
 		LOG_info("Deleting previous shader %i\n",shader->shader_p);
@@ -525,7 +536,7 @@ void init_shader_program(ShaderProgram * shader, const char * path, const char *
 	}
 	char cache_key[320], cache_path[512];
 	snprintf(cache_key, sizeof(cache_key), "%s.%08x", filename, hash);
-	snprintf(cache_path, sizeof(cache_path), SDCARD_PATH "/.shadercache/%s.bin", cache_key);
+	snprintf(cache_path, sizeof(cache_path), SHADER_CACHE_DIR "/%s.bin", cache_key);
 	shader->shader_p = load_cached_program(cache_path, cache_key);
 	if (shader->shader_p == 0) {
 		GLuint vertex_shader1 = compile_shader_from_source(GL_VERTEX_SHADER, source, filepath);

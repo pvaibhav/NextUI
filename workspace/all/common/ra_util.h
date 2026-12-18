@@ -25,6 +25,7 @@
 #include <errno.h>
 
 #include "http.h"
+#include "utils.h"
 
 /* SDL is only needed for the interruptible sleep helper.
  * Guard the include so pure-C callers that don't need sleep can still
@@ -153,26 +154,7 @@ static inline bool ra_extract_param(const char* str, const char* key,
  * Returns 0 on success, -1 on failure.
  */
 static inline int ra_mkdirs(const char* path) {
-	char tmp[512];
-	char* p;
-	size_t len;
-
-	snprintf(tmp, sizeof(tmp), "%s", path);
-	len = strlen(tmp);
-	if (len > 0 && tmp[len - 1] == '/') {
-		tmp[len - 1] = '\0';
-	}
-
-	for (p = tmp + 1; *p; p++) {
-		if (*p == '/') {
-			*p = '\0';
-			if (mkdir(tmp, 0755) != 0 && errno != EEXIST) {
-				return -1;
-			}
-			*p = '/';
-		}
-	}
-	return mkdir(tmp, 0755) != 0 && errno != EEXIST ? -1 : 0;
+	return mkdirs(path);
 }
 
 /*****************************************************************************

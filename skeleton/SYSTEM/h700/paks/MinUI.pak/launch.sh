@@ -72,8 +72,6 @@ h700_init_leds
 
 #######################################
 
-sh "$SYSTEM_PATH/bin/governor.sh" "auto"
-
 keymon.elf > "$LOGS_PATH/keymon.txt" 2>&1 &
 batmon.elf > "$LOGS_PATH/batmon.txt" 2>&1 &
 
@@ -82,25 +80,59 @@ rm -f "$USERDATA_PATH/.asoundrc"
 ensure_system_dbus || echo "launch: system D-Bus unavailable; audio device monitoring may be disabled" >> "$LAUNCH_LOG"
 audiomon.elf > "$LOGS_PATH/audiomon.txt" 2>&1 &
 
+cfg_on() {
+	_v=0
+	[ -r "$SHARED_USERDATA_PATH/minuisettings.txt" ] || return 1
+	while IFS='=' read -r _k _val || [ -n "$_k" ]; do
+		[ "$_k" = "$1" ] || continue
+		_val="${_val#"${_val%%[! 	]*}"}"
+		_val="${_val#[+-]}"
+		case "$_val" in
+			0[xX]*) _r="${_val#0[xX]}"; _r="${_r%%[!0-9a-fA-F]*}"; [ -z "$_r" ] && _r=0 ;;
+			*) _r="${_val%%[!0-9]*}" ;;
+		esac
+		[ -n "$_r" ] && case "$_r" in *[!0]*) _v=1 ;; *) _v=0 ;; esac
+	done < "$SHARED_USERDATA_PATH/minuisettings.txt"
+	[ "$_v" -ne 0 ]
+}
+
 # BT handling
-# on by default, disable based on systemval setting
-bluetoothon=$(nextval.elf bluetooth | sed -n 's/.*"bluetooth": \([0-9]*\).*/\1/p')
-if [ "$bluetoothon" = "0" ]; then
-	"$SYSTEM_PATH/etc/bluetooth/bt_init.sh" stop > /dev/null 2>&1 &
-else
+if cfg_on bluetooth; then
 	"$SYSTEM_PATH/etc/bluetooth/bt_init.sh" start > /dev/null 2>&1 &
+else
+	"$SYSTEM_PATH/etc/bluetooth/bt_init.sh" stop > /dev/null 2>&1 &
 fi
 
 # wifi handling
-# on by default, disable based on systemval setting
-wifion=$(nextval.elf wifi | sed -n 's/.*"wifi": \([0-9]*\).*/\1/p')
-if [ "$wifion" = "0" ]; then
-	"$SYSTEM_PATH/etc/wifi/wifi_init.sh" stop > /dev/null 2>&1 &
-else
+if cfg_on wifi; then
 	"$SYSTEM_PATH/etc/wifi/wifi_init.sh" start > /dev/null 2>&1 &
+else
+	"$SYSTEM_PATH/etc/wifi/wifi_init.sh" stop > /dev/null 2>&1 &
 fi
 
 #######################################
+
+run_hooks() {
+	for _h in "$HOOKS_PATH/$1"/*.sh; do
+		if [ -f "$_h" ]; then "$SYSTEM_PATH/bin/run_hooks.sh" "$1"; return; fi
+	done
+}
+
+set_perf() {
+	for _p in /sys/devices/system/cpu/cpufreq/policy0 /sys/devices/system/cpu/cpu0/cpufreq; do
+		read -r _lo < "$_p/cpuinfo_min_freq" && read -r _hi < "$_p/cpuinfo_max_freq" || continue
+		echo performance > "$_p/scaling_governor" || true
+		echo "$_lo" > "$_p/scaling_min_freq" || true
+		echo "$_hi" > "$_p/scaling_max_freq" || true
+		break
+	done
+	for _d in /sys/class/devfreq/*gpu*; do
+		[ -r "$_d/available_frequencies" ] && [ -w "$_d/min_freq" ] || continue
+		read -r _avail < "$_d/available_frequencies" && _hi=0
+		for _f in $_avail; do [ "$_f" -gt "$_hi" ] && _hi="$_f"; done
+		[ "$_hi" -gt 0 ] && echo "$_hi" > "$_d/min_freq" || true
+	done
+} 2>/dev/null
 
 AUTO_PATH="$USERDATA_PATH/auto.sh"
 if [ -f "$AUTO_PATH" ]; then
@@ -108,7 +140,7 @@ if [ -f "$AUTO_PATH" ]; then
 fi
 
 # Composable boot hooks (run after auto.sh for backward compatibility)
-"$SYSTEM_PATH/bin/run_hooks.sh" boot.d
+run_hooks boot.d
 
 cd "$(dirname "$0")"
 
@@ -116,17 +148,11 @@ cd "$(dirname "$0")"
 # Hook system
 
 parse_hook_cmd() {
-	HOOK_CMD="$1"
-	HOOK_EMU_PATH=$(echo "$HOOK_CMD" | sed "s/^'\\([^']*\\)'.*/\\1/")
-	_remainder=$(echo "$HOOK_CMD" | sed "s/^'[^']*'//")
-	if echo "$_remainder" | grep -q "'"; then
-		HOOK_TYPE="rom"
-		HOOK_ROM_PATH=$(echo "$_remainder" | sed "s/.*'\\([^']*\\)'.*/\\1/")
-	else
-		HOOK_TYPE="pak"
-		HOOK_ROM_PATH=""
-	fi
-	[ -f /tmp/last.txt ] && HOOK_LAST=$(cat /tmp/last.txt) || HOOK_LAST=""
+	HOOK_CMD="$1"; HOOK_ROM_PATH=""; HOOK_TYPE="pak"; HOOK_LAST=""
+	eval "set -- $HOOK_CMD"
+	HOOK_EMU_PATH="${1:-}"
+	[ $# -ge 2 ] && { HOOK_TYPE="rom"; HOOK_ROM_PATH="$2"; }
+	[ -r /tmp/last.txt ] && IFS= read -r HOOK_LAST < /tmp/last.txt || true
 	export HOOK_CMD HOOK_EMU_PATH HOOK_TYPE HOOK_ROM_PATH HOOK_LAST
 }
 
@@ -137,24 +163,24 @@ killall -9 show2.elf > /dev/null 2>&1 || true
 
 EXEC_PATH="/tmp/nextui_exec"
 NEXT_PATH="/tmp/next"
-touch "$EXEC_PATH" && sync
+touch "$EXEC_PATH"
 while [ -f "$EXEC_PATH" ]; do
 	echo "launch: starting nextui.elf $(date)" >> "$LAUNCH_LOG"
 	nextui.elf > "$LOGS_PATH/nextui.txt" 2>&1
 	EXIT_CODE=$?
 	echo "launch: nextui.elf exited $EXIT_CODE $(date)" >> "$LAUNCH_LOG"
 	# default launched paks to performance, they can change it themselves after launch if they want
-	sh "$SYSTEM_PATH/bin/governor.sh" "performance"
+	set_perf
 
 	if [ -f "$NEXT_PATH" ]; then
-		CMD="$(cat "$NEXT_PATH")"
+		IFS= read -r CMD < "$NEXT_PATH" || true
 		parse_hook_cmd "$CMD"
-		"$SYSTEM_PATH/bin/run_hooks.sh" pre-launch.d
+		run_hooks pre-launch.d
 		eval "$CMD"
-		"$SYSTEM_PATH/bin/run_hooks.sh" post-launch.d
+		run_hooks post-launch.d
 		rm -f "$NEXT_PATH"
 		# reset to performance when exiting, UI will reset to auto if needed
-		sh "$SYSTEM_PATH/bin/governor.sh" "performance"
+		set_perf
 	fi
 
 	if [ -f "/tmp/poweroff" ]; then

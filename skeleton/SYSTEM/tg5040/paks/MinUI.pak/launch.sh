@@ -111,8 +111,6 @@ fi
 # start stock gpio input daemon
 trimui_inputd &
 
-sh "$SYSTEM_PATH/bin/governor.sh" "auto"
-
 keymon.elf & # &> $SDCARD_PATH/keymon.txt &
 batmon.elf & # &> $SDCARD_PATH/batmon.txt &
 
@@ -120,28 +118,53 @@ batmon.elf & # &> $SDCARD_PATH/batmon.txt &
 rm -f $USERDATA_PATH/.asoundrc
 audiomon.elf & # &> $SDCARD_PATH/audiomon.txt &
 
+cfg_on() {
+	_v=0
+	[ -r "$SHARED_USERDATA_PATH/minuisettings.txt" ] || return 1
+	while IFS='=' read -r _k _val || [ -n "$_k" ]; do
+		[ "$_k" = "$1" ] || continue
+		_val="${_val#"${_val%%[! 	]*}"}"
+		_val="${_val#[+-]}"
+		case "$_val" in
+			0[xX]*) _r="${_val#0[xX]}"; _r="${_r%%[!0-9a-fA-F]*}"; [ -z "$_r" ] && _r=0 ;;
+			*) _r="${_val%%[!0-9]*}" ;;
+		esac
+		[ -n "$_r" ] && case "$_r" in *[!0]*) _v=1 ;; *) _v=0 ;; esac
+	done < "$SHARED_USERDATA_PATH/minuisettings.txt"
+	[ "$_v" -ne 0 ]
+}
+
 # BT handling
-# on by default, disable based on systemval setting
-bluetoothon=$(nextval.elf bluetooth | sed -n 's/.*"bluetooth": \([0-9]*\).*/\1/p')
-# somehow trimui deploys aic?
-cp -f $SYSTEM_PATH/etc/bluetooth/bt_init.sh /etc/bluetooth/bt_init.sh
-if [ "$bluetoothon" -eq 0 ]; then
-	/etc/bluetooth/bt_init.sh stop > /dev/null 2>&1 &
-else
+cmp -s "$SYSTEM_PATH/etc/bluetooth/bt_init.sh" /etc/bluetooth/bt_init.sh || cp -f "$SYSTEM_PATH/etc/bluetooth/bt_init.sh" /etc/bluetooth/bt_init.sh
+if cfg_on bluetooth; then
 	/etc/bluetooth/bt_init.sh start > /dev/null 2>&1 &
+else
+	/etc/bluetooth/bt_init.sh stop > /dev/null 2>&1 &
 fi
 
 # wifi handling
-# on by default, disable based on systemval setting
-wifion=$(nextval.elf wifi | sed -n 's/.*"wifi": \([0-9]*\).*/\1/p')
-cp -f $SYSTEM_PATH/etc/wifi/wifi_init.sh /etc/wifi/wifi_init.sh
-if [ "$wifion" -eq 0 ]; then
-	/etc/wifi/wifi_init.sh stop > /dev/null 2>&1 &
-else 
+cmp -s "$SYSTEM_PATH/etc/wifi/wifi_init.sh" /etc/wifi/wifi_init.sh || cp -f "$SYSTEM_PATH/etc/wifi/wifi_init.sh" /etc/wifi/wifi_init.sh
+if cfg_on wifi; then
 	/etc/wifi/wifi_init.sh start > /dev/null 2>&1 &
+else
+	/etc/wifi/wifi_init.sh stop > /dev/null 2>&1 &
 fi
 
 #######################################
+
+run_hooks() {
+	for _h in "$HOOKS_PATH/$1"/*.sh; do
+		if [ -f "$_h" ]; then "$SYSTEM_PATH/bin/run_hooks.sh" "$1"; return; fi
+	done
+}
+
+set_perf() {
+	_p=/sys/devices/system/cpu/cpufreq/policy0
+	read -r _lo < "$_p/cpuinfo_min_freq" && read -r _hi < "$_p/cpuinfo_max_freq" || return 0
+	echo performance > "$_p/scaling_governor" || true
+	echo "$_lo" > "$_p/scaling_min_freq" || true
+	echo "$_hi" > "$_p/scaling_max_freq" || true
+} 2>/dev/null
 
 AUTO_PATH=$USERDATA_PATH/auto.sh
 if [ -f "$AUTO_PATH" ]; then
@@ -149,7 +172,7 @@ if [ -f "$AUTO_PATH" ]; then
 fi
 
 # Composable boot hooks (run after auto.sh for backward compatibility)
-"$SYSTEM_PATH/bin/run_hooks.sh" boot.d
+run_hooks boot.d
 
 cd $(dirname "$0")
 
@@ -157,17 +180,11 @@ cd $(dirname "$0")
 # Hook system
 
 parse_hook_cmd() {
-	HOOK_CMD="$1"
-	HOOK_EMU_PATH=$(echo "$HOOK_CMD" | sed "s/^'\\([^']*\\)'.*/\\1/")
-	_remainder=$(echo "$HOOK_CMD" | sed "s/^'[^']*'//")
-	if echo "$_remainder" | grep -q "'"; then
-		HOOK_TYPE="rom"
-		HOOK_ROM_PATH=$(echo "$_remainder" | sed "s/.*'\\([^']*\\)'.*/\\1/")
-	else
-		HOOK_TYPE="pak"
-		HOOK_ROM_PATH=""
-	fi
-	[ -f /tmp/last.txt ] && HOOK_LAST=$(cat /tmp/last.txt) || HOOK_LAST=""
+	HOOK_CMD="$1"; HOOK_ROM_PATH=""; HOOK_TYPE="pak"; HOOK_LAST=""
+	eval "set -- $HOOK_CMD"
+	HOOK_EMU_PATH="${1:-}"
+	[ $# -ge 2 ] && { HOOK_TYPE="rom"; HOOK_ROM_PATH="$2"; }
+	[ -r /tmp/last.txt ] && IFS= read -r HOOK_LAST < /tmp/last.txt || true
 	export HOOK_CMD HOOK_EMU_PATH HOOK_TYPE HOOK_ROM_PATH HOOK_LAST
 }
 
@@ -178,21 +195,21 @@ killall -9 show2.elf > /dev/null 2>&1
 
 EXEC_PATH="/tmp/nextui_exec"
 NEXT_PATH="/tmp/next"
-touch "$EXEC_PATH"  && sync
+touch "$EXEC_PATH"
 while [ -f $EXEC_PATH ]; do
 	nextui.elf &> $LOGS_PATH/nextui.txt
 	# default launched paks to performance, they can change it themselves after launch if they want
-	sh "$SYSTEM_PATH/bin/governor.sh" "performance"
-	
+	set_perf
+
 	if [ -f $NEXT_PATH ]; then
-		CMD=`cat $NEXT_PATH`
+		IFS= read -r CMD < "$NEXT_PATH" || true
 		parse_hook_cmd "$CMD"
-		"$SYSTEM_PATH/bin/run_hooks.sh" pre-launch.d
+		run_hooks pre-launch.d
 		eval $CMD
-		"$SYSTEM_PATH/bin/run_hooks.sh" post-launch.d
+		run_hooks post-launch.d
 		rm -f $NEXT_PATH
 		# reset to performance when exiting, UI will reset to auto if needed
-		sh "$SYSTEM_PATH/bin/governor.sh" "performance"
+		set_perf
 	fi
 
 	if [ -f "/tmp/poweroff" ]; then

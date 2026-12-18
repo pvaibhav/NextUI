@@ -17,6 +17,7 @@
 #include "platform.h"
 #include "api.h"
 #include "utils.h"
+#include "cpufreq.h"
 
 #include "scaler.h"
 #include <time.h>
@@ -275,18 +276,16 @@ int PLAT_supportsDeepSleep(void) { return 1; }
 
 ///////////////////////////////
 
-#include "cpufreq.h"
-
 void PLAT_setCPUSpeed(int speed) {
 	switch (speed) {
 		case CPU_SPEED_AUTO:
-			cpufreq_apply_policy("/sys/devices/system/cpu/cpufreq/policy0", "schedutil", CPUFREQ_SECOND_MAX, 0);
+			cpufreq_set_policy(0, CPUFREQ_GOV_SCHEDUTIL, CPUFREQ_SECOND_MAX);
 			break;
 		case CPU_SPEED_PERFORMANCE:
-			cpufreq_apply_policy("/sys/devices/system/cpu/cpufreq/policy0", "performance", CPUFREQ_MAX, 0);
+			cpufreq_set_policy(0, CPUFREQ_GOV_PERFORMANCE, CPUFREQ_MAX);
 			break;
 		case CPU_SPEED_POWERSAVE:
-			cpufreq_apply_policy("/sys/devices/system/cpu/cpufreq/policy0", "schedutil", CPUFREQ_TARGET_OR_MID, 1008000UL);
+			cpufreq_set_policy_khz(0, CPUFREQ_GOV_SCHEDUTIL, 1008000);
 			break;
 		default:
 			return;

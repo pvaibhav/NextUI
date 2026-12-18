@@ -17,6 +17,7 @@
 #include "platform.h"
 #include "api.h"
 #include "utils.h"
+#include "cpufreq.h"
 
 #include "scaler.h"
 #include <time.h>
@@ -807,57 +808,23 @@ int PLAT_shouldWake(void) {
 
 ///////////////////////////////
 
-#include "cpufreq.h"
-
-static void h700_set_gpu_floor(int use_max) {
-	static struct { char path[256]; unsigned long lo, hi; } devs[4];
-	static int count = 0;
-
-	if (count == 0) {
-		DIR *dir = opendir("/sys/class/devfreq");
-		if (!dir) return;
-		struct dirent *ent;
-		while ((ent = readdir(dir)) != NULL && count < 4) {
-			if (!strstr(ent->d_name, "gpu")) continue;
-			char avail[256], minp[256];
-			snprintf(avail, sizeof(avail), "/sys/class/devfreq/%s/available_frequencies", ent->d_name);
-			snprintf(minp, sizeof(minp), "/sys/class/devfreq/%s/min_freq", ent->d_name);
-			FILE *fp = (access(minp, W_OK) == 0) ? fopen(avail, "r") : NULL;
-			if (!fp) continue;
-			unsigned long v, lo = 0, hi = 0;
-			int ok = 0;
-			while (fscanf(fp, "%lu", &v) == 1) {
-				if (!ok || v < lo) lo = v;
-				if (!ok || v > hi) hi = v;
-				ok = 1;
-			}
-			fclose(fp);
-			if (ok) {
-				snprintf(devs[count].path, sizeof(devs[count].path), "%s", minp);
-				devs[count].lo = lo;
-				devs[count].hi = hi;
-				count++;
-			}
-		}
-		closedir(dir);
-	}
-
-	for (int i = 0; i < count; i++) {
-		char buf[32];
-		snprintf(buf, sizeof(buf), "%lu\n", use_max ? devs[i].hi : devs[i].lo);
-		putFile(devs[i].path, buf);
-	}
-}
-
 void PLAT_setCPUSpeed(int speed) {
-	const char *gov = (speed == CPU_SPEED_PERFORMANCE) ? "performance" :
-		(speed == CPU_SPEED_AUTO || speed == CPU_SPEED_POWERSAVE) ? "schedutil" : NULL;
-	if (!gov) return;
-	CpuFreqCap cap = (speed == CPU_SPEED_POWERSAVE) ? CPUFREQ_TARGET_OR_MID : CPUFREQ_MAX;
-	unsigned long target = (speed == CPU_SPEED_POWERSAVE) ? 936000UL : 0;
-	if (!cpufreq_apply_policy("/sys/devices/system/cpu/cpufreq/policy0", gov, cap, target))
-		cpufreq_apply_policy("/sys/devices/system/cpu/cpu0/cpufreq", gov, cap, target);
-	h700_set_gpu_floor(speed != CPU_SPEED_POWERSAVE);
+	switch (speed) {
+		case CPU_SPEED_AUTO:
+			cpufreq_set_policy(0, CPUFREQ_GOV_SCHEDUTIL, CPUFREQ_MAX);
+			cpufreq_set_gpu_floor(CPUFREQ_GPU_MAX);
+			break;
+		case CPU_SPEED_PERFORMANCE:
+			cpufreq_set_policy(0, CPUFREQ_GOV_PERFORMANCE, CPUFREQ_MAX);
+			cpufreq_set_gpu_floor(CPUFREQ_GPU_MAX);
+			break;
+		case CPU_SPEED_POWERSAVE:
+			cpufreq_set_policy_khz(0, CPUFREQ_GOV_SCHEDUTIL, 936000);
+			cpufreq_set_gpu_floor(CPUFREQ_GPU_MIN);
+			break;
+		default:
+			return;
+	}
 }
 
 #define MAX_STRENGTH 0xFFFF

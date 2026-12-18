@@ -19,6 +19,7 @@
 #include "platform.h"
 #include "api.h"
 #include "utils.h"
+#include "cpufreq.h"
 
 #include "scaler.h"
 #include <time.h>
@@ -272,17 +273,23 @@ void PLAT_pinToCores(int core_type)
         LOG_error("Failed to pin: Are all cores sleeping?\n");
 }
 
-#include "cpufreq.h"
-
 void PLAT_setCPUSpeed(int speed) {
-	const char *gov = (speed == CPU_SPEED_PERFORMANCE) ? "performance" :
-		(speed == CPU_SPEED_POWERSAVE) ? "conservative" :
-		(speed == CPU_SPEED_AUTO) ? "schedutil" : NULL;
-	if (!gov) return;
-	CpuFreqCap cap = (speed == CPU_SPEED_PERFORMANCE) ? CPUFREQ_MAX :
-		(speed == CPU_SPEED_POWERSAVE) ? CPUFREQ_MID : CPUFREQ_SECOND_MAX;
-	cpufreq_apply_policy("/sys/devices/system/cpu/cpufreq/policy0", gov, cap, 0);
-	cpufreq_apply_policy("/sys/devices/system/cpu/cpufreq/policy4", gov, cap, 0);
+	switch (speed) {
+		case CPU_SPEED_AUTO:
+			cpufreq_set_policy(0, CPUFREQ_GOV_SCHEDUTIL, CPUFREQ_SECOND_MAX);
+			cpufreq_set_policy(4, CPUFREQ_GOV_SCHEDUTIL, CPUFREQ_SECOND_MAX);
+			break;
+		case CPU_SPEED_PERFORMANCE:
+			cpufreq_set_policy(0, CPUFREQ_GOV_PERFORMANCE, CPUFREQ_MAX);
+			cpufreq_set_policy(4, CPUFREQ_GOV_PERFORMANCE, CPUFREQ_MAX);
+			break;
+		case CPU_SPEED_POWERSAVE:
+			cpufreq_set_policy(0, CPUFREQ_GOV_CONSERVATIVE, CPUFREQ_MID);
+			cpufreq_set_policy(4, CPUFREQ_GOV_CONSERVATIVE, CPUFREQ_MID);
+			break;
+		default:
+			return;
+	}
 }
 
 #define MAX_STRENGTH 0xFFFF

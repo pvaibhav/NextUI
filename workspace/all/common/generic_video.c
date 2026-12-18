@@ -223,71 +223,90 @@ int extractPragmaParameters(const char *shaderSource, ShaderParam *params, int m
     return paramCount; // number of parameters found
 }
 
-GLuint link_program(GLuint vertex_shader, GLuint fragment_shader, const char* cache_key) {
-    char cache_path[512];
-    snprintf(cache_path, sizeof(cache_path), SDCARD_PATH "/.shadercache/%s.bin", cache_key);
+#define SHADER_CACHE_DIR USERDATA_PATH "/.shadercache"
 
-    GLuint program = glCreateProgram();
-    GLint success;
+static uint32_t fnv1a_update(uint32_t hash, const char *s) {
+    if (!s) return hash;
+    for (const unsigned char *c = (const unsigned char *)s; *c; c++)
+        hash = (hash ^ *c) * 16777619u;
+    return (hash ^ 0xffu) * 16777619u;
+}
 
-    // Try to load cached binary first
+static GLuint load_cached_program(const char* cache_path, const char* cache_key) {
     FILE *f = fopen(cache_path, "rb");
-    if (f) {
-        GLint binaryFormat;
-        fread(&binaryFormat, sizeof(GLint), 1, f);
-        fseek(f, 0, SEEK_END);
-        size_t length = ftell(f) - sizeof(GLint);
-        fseek(f, sizeof(GLint), SEEK_SET);
-        void *binary = malloc(length);
-        fread(binary, 1, length, f);
-        fclose(f);
+    if (!f) return 0;
 
-        glProgramBinary(program, binaryFormat, binary, length);
-        free(binary);
-
-        glGetProgramiv(program, GL_LINK_STATUS, &success);
-        if (success) {
-            LOG_info("Loaded shader program from cache: %s\n", cache_key);
-            return program;
-        } else {
-            LOG_info("Cache load failed, falling back to compile.\n");
-            glDeleteProgram(program);
-            program = glCreateProgram();
-        }
+    GLenum fmt = 0;
+    long end = (fread(&fmt, sizeof(fmt), 1, f) == 1 && fseek(f, 0, SEEK_END) == 0) ? ftell(f) : -1;
+    size_t len = (end > (long)sizeof(fmt)) ? (size_t)end - sizeof(fmt) : 0;
+    void *bin = (len > 0 && fseek(f, (long)sizeof(fmt), SEEK_SET) == 0) ? malloc(len) : NULL;
+    int ok = bin && fread(bin, 1, len, f) == len;
+    fclose(f);
+    if (!ok) {
+        free(bin);
+        return 0;
     }
 
-    // Compile and link if cache failed
+    GLuint program = glCreateProgram();
+    glProgramBinary(program, fmt, bin, (GLsizei)len);
+    free(bin);
+
+    GLint success = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &success);
+    if (success) {
+        LOG_info("Loaded shader program from cache: %s\n", cache_key);
+        return program;
+    }
+    LOG_info("Cache load failed, falling back to compile.\n");
+    glDeleteProgram(program);
+    return 0;
+}
+
+static GLuint link_program(GLuint vertex_shader, GLuint fragment_shader, const char* cache_path, const char* cache_key) {
+    GLuint program = glCreateProgram();
+    GLint success = 0;
+
     glAttachShader(program, vertex_shader);
     glAttachShader(program, fragment_shader);
     glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
     glLinkProgram(program);
     glGetProgramiv(program, GL_LINK_STATUS, &success);
-
     if (!success) {
-        GLint logLength;
+        GLint logLength = 0;
         glGetProgramiv(program, GL_INFO_LOG_LENGTH, &logLength);
-        char* log = (char*)malloc(logLength);
-        glGetProgramInfoLog(program, logLength, &logLength, log);
-        LOG_error("Program link error: %s\n", log);
-        free(log);
+        char* log = logLength > 0 ? (char*)malloc(logLength) : NULL;
+        if (log) {
+            glGetProgramInfoLog(program, logLength, &logLength, log);
+            LOG_error("Program link error: %s\n", log);
+            free(log);
+        }
         return program;
     }
 
-    GLint binaryLength;
-    GLenum binaryFormat;
-    glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &binaryLength);
-    void* binary = malloc(binaryLength);
-    glGetProgramBinary(program, binaryLength, NULL, &binaryFormat, binary);
-
-    mkdir(SDCARD_PATH "/.shadercache", 0755);
-    f = fopen(cache_path, "wb");
-    if (f) {
-        fwrite(&binaryFormat, sizeof(GLenum), 1, f);
-        fwrite(binary, 1, binaryLength, f);
-        fclose(f);
-        LOG_info("Saved shader program to cache: %s\n", cache_key);
+    GLint binLen = 0;
+    glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &binLen);
+    void* bin = binLen > 0 ? malloc((size_t)binLen) : NULL;
+    if (bin) {
+        GLenum fmt = 0;
+        GLsizei actual = 0;
+        glGetProgramBinary(program, binLen, &actual, &fmt, bin);
+        if (actual > 0) {
+            mkdir(SHADER_CACHE_DIR, 0755);
+            char tmp_path[528];
+            snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", cache_path);
+            FILE *f = fopen(tmp_path, "wb");
+            if (f) {
+                int wrote = fwrite(&fmt, sizeof(fmt), 1, f) == 1 && fwrite(bin, 1, (size_t)actual, f) == (size_t)actual;
+                if (fclose(f) == 0 && wrote) {
+                    rename(tmp_path, cache_path);
+                    LOG_info("Saved shader program to cache: %s\n", cache_key);
+                } else {
+                    unlink(tmp_path);
+                }
+            }
+        }
+        free(bin);
     }
-    free(binary);
 
     LOG_info("Program linked and cached\n");
     return program;
@@ -319,8 +338,8 @@ char* load_shader_source(const char* filename) {
     return source;
 }
 
-GLuint load_shader_from_file(GLenum type, const char* filepath) {
-    char* source = load_shader_source(filepath);
+static GLuint compile_shader_from_source(GLenum type, const char* raw_source, const char* filepath) {
+    char* source = strdup(raw_source);
     if (!source) return 0;
 
     LOG_info("load shader from file %s\n", filepath);
@@ -481,8 +500,10 @@ GLuint load_shader_from_file(GLenum type, const char* filepath) {
 
 #define MAX_SHADER_PRAGMAS 32
 void loadShaderPragmas(ShaderProgram *shader, const char *shaderSource) {
+	free(shader->pragmas);
 	shader->pragmas = calloc(MAX_SHADER_PRAGMAS, sizeof(ShaderParam));
 	if (!shader->pragmas) {
+		shader->num_pragmas = 0;
 		fprintf(stderr, "Out of memory allocating pragmas for %s\n", shader->filename);
 		return;
 	}
@@ -503,21 +524,28 @@ void init_shader_program(ShaderProgram * shader, const char * path, const char *
 	if (!source) return;
 	loadShaderPragmas(shader, source);
 	uint32_t hash = 2166136261u;
-	for (const unsigned char *c = (const unsigned char *)source; *c; c++)
-		hash = (hash ^ *c) * 16777619u;
-	free(source);
+	hash = fnv1a_update(hash, source);
+	hash = fnv1a_update(hash, (const char *)glGetString(GL_VENDOR));
+	hash = fnv1a_update(hash, (const char *)glGetString(GL_RENDERER));
+	hash = fnv1a_update(hash, (const char *)glGetString(GL_VERSION));
 
-	GLuint vertex_shader1 = load_shader_from_file(GL_VERTEX_SHADER, filepath);
-	GLuint fragment_shader1 = load_shader_from_file(GL_FRAGMENT_SHADER, filepath);
-
-	// Link the shader program
 	if (shader->shader_p != 0) {
 		LOG_info("Deleting previous shader %i\n",shader->shader_p);
 		glDeleteProgram(shader->shader_p);
+		shader->shader_p = 0;
 	}
-	char cache_key[320];
+	char cache_key[320], cache_path[512];
 	snprintf(cache_key, sizeof(cache_key), "%s.%08x", filename, hash);
-	shader->shader_p = link_program(vertex_shader1, fragment_shader1, cache_key);
+	snprintf(cache_path, sizeof(cache_path), SHADER_CACHE_DIR "/%s.bin", cache_key);
+	shader->shader_p = load_cached_program(cache_path, cache_key);
+	if (shader->shader_p == 0) {
+		GLuint vertex_shader1 = compile_shader_from_source(GL_VERTEX_SHADER, source, filepath);
+		GLuint fragment_shader1 = compile_shader_from_source(GL_FRAGMENT_SHADER, source, filepath);
+		shader->shader_p = link_program(vertex_shader1, fragment_shader1, cache_path, cache_key);
+		if (vertex_shader1) glDeleteShader(vertex_shader1);
+		if (fragment_shader1) glDeleteShader(fragment_shader1);
+	}
+	free(source);
 
 
 	if (shader->shader_p == 0) {
@@ -560,6 +588,8 @@ void init_shader_program(ShaderProgram * shader, const char * path, const char *
 		}
 
 	}
+	if (shader->filename && shader->filename != blank_shader_program.filename)
+		free(shader->filename);
 	shader->filename = strdup(filename);
 
 }

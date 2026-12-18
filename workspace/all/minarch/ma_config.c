@@ -630,6 +630,7 @@ void Config_write(int override) {
 		}
 	}
 	for (int y=0; y < config.shaders.options[SH_NROFSHADERS].value; y++) {
+		if (!config.shaderpragmas[y].options) continue;
 		for (int i=0; config.shaderpragmas[y].options[i].key; i++) {
 			Option* option = &config.shaderpragmas[y].options[i];
 			int count = 0;
@@ -707,6 +708,9 @@ void Config_restore(void) {
 	
 	Config_load();
 	Config_readOptions();
+	initShaders();
+	Config_readOptions();
+	applyShaderSettings();
 	Config_readControls();
 	Config_free();
 	
@@ -766,6 +770,22 @@ void loadShaderSettings(int i) {
 	config.shaderpragmas[i].count = menucount;
 }
 
+static bool shader_slot_synced[3] = { false, false, false };
+
+static void syncShaderSlot(int slot) {
+	static const int slot_keys[3][5] = {
+		{ SH_SHADER1, SH_SHADER1_FILTER, SH_SRCTYPE1, SH_SCALETYPE1, SH_UPSCALE1 },
+		{ SH_SHADER2, SH_SHADER2_FILTER, SH_SRCTYPE2, SH_SCALETYPE2, SH_UPSCALE2 },
+		{ SH_SHADER3, SH_SHADER3_FILTER, SH_SRCTYPE3, SH_SCALETYPE3, SH_UPSCALE3 },
+	};
+	if (slot < 0 || slot >= 3) return;
+	shader_slot_synced[slot] = true;
+	for (int k = 0; k < 5; k++) {
+		Option* option = &config.shaders.options[slot_keys[slot][k]];
+		Config_syncShaders(option->key, option->value);
+	}
+}
+
 void Config_syncShaders(char* key, int value) {
 	int i = -1;
 	if (exactMatch(key,config.shaders.options[SH_SHADERS_PRESET].key)) {
@@ -775,6 +795,10 @@ void Config_syncShaders(char* key, int value) {
 	else if (exactMatch(key,config.shaders.options[SH_NROFSHADERS].key)) {
 		GFX_setShaders(value);
 		i = SH_NROFSHADERS;
+		for (int s = 0; s < value && s < 3; s++) {
+			if (!shader_slot_synced[s])
+				syncShaderSlot(s);
+		}
 	}
 	else if (exactMatch(key, config.shaders.options[SH_SHADER1].key)) {
 		char** shaderList = config.shaders.options[SH_SHADER1].values;
@@ -887,12 +911,10 @@ void applyShaderSettings() {
 	}
 }
 void initShaders() {
-	for (int i=0; config.shaders.options[i].key; i++) {
-		if(i!=SH_SHADERS_PRESET) {
-			Option* option = &config.shaders.options[i];;
-			Config_syncShaders(option->key, option->value);
-		}
-	}
+	for (int s = 0; s < 3; s++)
+		shader_slot_synced[s] = false;
+	Option* nrof = &config.shaders.options[SH_NROFSHADERS];
+	Config_syncShaders(nrof->key, nrof->value);
 }
 
 /* -----------------------------------------------------------------------

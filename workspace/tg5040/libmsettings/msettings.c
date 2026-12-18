@@ -374,7 +374,25 @@ static void applyDisplayCalDefaultsForDevice(Settings *target) {
 	target->displaycal_blue_gain = defaults.blue_gain;
 }
 
-void InitSettings(void) {	
+static int get_audiocodec_card_num(void);
+
+static void init_audiocodec_defaults(void) {
+	int card = get_audiocodec_card_num();
+	struct mixer *m = mixer_open(card < 0 ? 0 : card);
+	if (!m) return;
+	struct mixer_ctl *c;
+	if ((c = mixer_get_ctl_by_name(m, "Headphone Volume"))) mixer_ctl_set_value(c, 0, 0);
+	if ((c = mixer_get_ctl_by_name(m, "digital volume"))) mixer_ctl_set_value(c, 0, 0);
+	if ((c = mixer_get_ctl_by_name(m, "DAC Swap")) && mixer_ctl_set_enum_by_string(c, "Off") != 0)
+		mixer_ctl_set_value(c, 0, 0);
+	mixer_close(m);
+}
+
+static inline void SaveSettings(void);
+static void applyMuteInputModifiers(void);
+
+void InitSettings(void) {
+	int needs_save = 0;
 	char* device = getenv("DEVICE");
 	is_brick = exactMatch("brick", device);
 	is_brickpro = exactMatch("brickpro", device);
@@ -409,6 +427,7 @@ void InitSettings(void) {
 				else {
 					// initialize with defaults
 					memcpy(settings, &DefaultSettings, shm_size);
+					needs_save = 1;
 
 					// overwrite with migrated data
 					if(version==11) {
@@ -578,29 +597,32 @@ void InitSettings(void) {
 			else {
 				// load defaults
 				memcpy(settings, &DefaultSettings, shm_size);
+				needs_save = 1;
 			}
 		}
 		else {
 			// load defaults
 			memcpy(settings, &DefaultSettings, shm_size);
+			needs_save = 1;
 		}
 		
 		// these shouldn't be persisted
 		// settings->jack = 0;
 		settings->mute = 0;
-	}
-	// printf("brightness: %i\nspeaker: %i \n", settings->brightness, settings->speaker);
-	system("amixer");
-
-	// make sure all these volume-influencing controls are set to defaults, we will set volume with 'digital volume'
-	if(GetAudioSink() == AUDIO_SINK_DEFAULT) {
-		system("amixer sset 'Headphone' 0");	  // 100%
-		system("amixer sset 'digital volume' 0"); // 100%
-		system("amixer sset 'DAC Swap' Off"); // Fix L/R channels
+		settings->audiosink = AUDIO_SINK_DEFAULT;
 	}
 
-	// This will implicitly update all other settings based on FN switch state
-	SetMute(settings->mute);
+	if (is_host) {
+		init_audiocodec_defaults();
+		SetMute(settings->mute);
+		if (needs_save) SaveSettings();
+	} else if (settings->mute) {
+		SetMute(settings->mute);
+	} else {
+		applyMuteInputModifiers();
+		if (GetAudioSink() == AUDIO_SINK_DEFAULT)
+			SetRawVolume(scaleVolume(GetVolume()));
+	}
 }
 int InitializedSettings(void) {
 	return (settings != NULL);
@@ -613,8 +635,8 @@ static inline void SaveSettings(void) {
 	int fd = open(SettingsPath, O_CREAT|O_WRONLY, 0644);
 	if (fd>=0) {
 		write(fd, settings, shm_size);
+		fsync(fd);
 		close(fd);
-		sync();
 	}
 }
 
@@ -865,17 +887,7 @@ void SetAudioSink(int value) {
 
 void SetHDMI(int value){};
 
-void SetMute(int value) {
-	settings->mute = value;
-
-	SetVolume(GetVolume());
-	SetBrightness(GetBrightness());
-	SetColortemp(GetColortemp());
-	SetContrast(GetContrast());
-	SetSaturation(GetSaturation());
-	SetExposure(GetExposure());
-	applyDisplayCalSettings();
-
+static void applyMuteInputModifiers(void) {
 	if(is_brick && GetMuteDisablesDpad())
 		disableDpad(settings->mute);
 	if(is_brick && GetMuteEmulatesJoystick())
@@ -896,6 +908,19 @@ void SetMute(int value) {
 		turboR1(settings->mute);
 	if(GetMuteTurboR2())
 		turboR2(settings->mute);
+}
+
+void SetMute(int value) {
+	settings->mute = value;
+
+	SetRawVolume(scaleVolume(GetVolume()));
+	SetRawBrightness(scaleBrightness(GetBrightness()));
+	SetRawColortemp(scaleColortemp(GetColortemp()));
+	SetRawContrast(scaleContrast(GetContrast()));
+	SetRawSaturation(scaleSaturation(GetSaturation()));
+	SetRawExposure(scaleExposure(GetExposure()));
+	applyDisplayCalSettings();
+	applyMuteInputModifiers();
 }
 
 void SetMutedBrightness(int value)
@@ -1322,8 +1347,8 @@ static int get_a2dp_simple_control_name(char *buf, size_t buflen) {
     return 0;
 }
 
-static int get_usbc_card_num() {
-	FILE *fp = popen("cat /proc/asound/cards", "r");
+static int get_usbc_card_num(void) {
+	FILE *fp = fopen("/proc/asound/cards", "r");
 	if (!fp) return -1;
 
 	char line[256];
@@ -1331,18 +1356,18 @@ static int get_usbc_card_num() {
 		if (strstr(line, "audiocodec") == NULL) { // skip the built-in codec
 			int card_num;
 			if (sscanf(line, " %d ", &card_num) == 1) {
-				pclose(fp);
+				fclose(fp);
 				return card_num;
 			}
 		}
 	}
 
-	pclose(fp);
+	fclose(fp);
 	return -1;
 }
 
-static int get_audiocodec_card_num() {
-	FILE *fp = popen("cat /proc/asound/cards", "r");
+static int get_audiocodec_card_num(void) {
+	FILE *fp = fopen("/proc/asound/cards", "r");
 	if (!fp) return -1;
 
 	char line[256];
@@ -1350,13 +1375,13 @@ static int get_audiocodec_card_num() {
 		if (strstr(line, "audiocodec") != NULL) { // look for the built-in codec
 			int card_num;
 			if (sscanf(line, " %d ", &card_num) == 1) {
-				pclose(fp);
+				fclose(fp);
 				return card_num;
 			}
 		}
 	}
 
-	pclose(fp);
+	fclose(fp);
 	return -1;
 }
 

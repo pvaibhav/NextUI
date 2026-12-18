@@ -9,6 +9,8 @@
 #include "utils.h"
 
 NextUISettings settings = {0};
+static bool cfg_initializing = false;
+static bool cfg_dirty = false;
 
 // deprecated
 uint32_t THEME_COLOR1_255;
@@ -143,15 +145,17 @@ static void setPaletteNameRaw(const char *name);
 
 void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
 {
+    cfg_initializing = true;
+    cfg_dirty = false;
     CFG_defaults(&settings);
     settings.onFontChange = cb;
     settings.onColorSet = ccb;
-    bool fontLoaded = false;
 
     char settingsPath[MAX_PATH];
     sprintf(settingsPath, "%s/minuisettings.txt", SHARED_USERDATA_PATH);
     FILE *file = fopen(settingsPath, "r");
-    if (file == NULL)
+    bool file_exists = (file != NULL);
+    if (!file_exists)
     {
         printf("[CFG] Unable to open settings file, loading defaults\n");
     }
@@ -161,7 +165,6 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
         while (fgets(line, sizeof(line), file))
         {
             int temp_value;
-            uint32_t temp_color;
             if (strncmp(line, "font=", 5) == 0)
             {
                 char *value = line + 5;
@@ -173,7 +176,6 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
                     CFG_setFontFile("font1.ttf");
                 else
                     CFG_setFontFile(value);
-                fontLoaded = true;
                 continue;
             }
             if (strncmp(line, "palette=", 8) == 0)
@@ -536,17 +538,22 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
         fclose(file);
     }
 
-    // load gfx related stuff until we drop the indirection
-    CFG_setColor(1, CFG_getColor(COLOR_MAIN));
-    CFG_setColor(2, CFG_getColor(COLOR_ACCENT));
-    CFG_setColor(3, CFG_getColor(COLOR_ACCENT2));
-    CFG_setColor(4, CFG_getColor(COLOR_LIST_TEXT));
-    CFG_setColor(5, CFG_getColor(COLOR_LIST_TEXT_SELECTED));
-    CFG_setColor(6, CFG_getColor(COLOR_HINT));
-    CFG_setColor(7, CFG_getColor(COLOR_BACKGROUND));
-    // avoid reloading the font if not neccessary
-    if (!fontLoaded)
-        CFG_setFontFile(CFG_getFontFile());
+    // Sync deprecated color globals and invoke callbacks once after parsing.
+    THEME_COLOR1_255 = settings.color1_255;
+    THEME_COLOR2_255 = settings.color2_255;
+    THEME_COLOR3_255 = settings.color3_255;
+    THEME_COLOR4_255 = settings.color4_255;
+    THEME_COLOR5_255 = settings.color5_255;
+    THEME_COLOR6_255 = settings.color6_255;
+    THEME_COLOR7_255 = settings.color7_255;
+    if (settings.onColorSet)
+        settings.onColorSet();
+
+    cfg_initializing = false;
+    CFG_setFontFile(CFG_getFontFile());
+    cfg_dirty = false;
+    if (!file_exists)
+        CFG_sync();
 }
 
 const char* CFG_getFontFile(void)
@@ -559,7 +566,7 @@ void CFG_setFontFile(const char* filename)
     if (!filename || !filename[0]) {
         strncpy(settings.fontFile, CFG_DEFAULT_FONT_FILE, sizeof(settings.fontFile) - 1);
         settings.fontFile[sizeof(settings.fontFile) - 1] = '\0';
-    } else {
+    } else if (filename != settings.fontFile) {
         strncpy(settings.fontFile, filename, sizeof(settings.fontFile) - 1);
         settings.fontFile[sizeof(settings.fontFile) - 1] = '\0';
     }
@@ -575,8 +582,11 @@ void CFG_setFontFile(const char* filename)
         snprintf(fontPath, sizeof(fontPath), "%s/%s", RES_PATH, settings.fontFile);
     }
 
-    if (settings.onFontChange)
-        settings.onFontChange(fontPath);
+    if (!cfg_initializing) {
+        cfg_dirty = true;
+        if (settings.onFontChange)
+            settings.onFontChange(fontPath);
+    }
 }
 
 uint32_t CFG_getColor(int color_id)
@@ -638,8 +648,11 @@ void CFG_setColor(int color_id, uint32_t color)
         break;
     }
 
-    if(settings.onColorSet)
-        settings.onColorSet();
+    if (!cfg_initializing) {
+        cfg_dirty = true;
+        if (settings.onColorSet)
+            settings.onColorSet();
+    }
 }
 
 // Predefined color palette selection (see palette.c for enumeration/loading)
@@ -688,6 +701,8 @@ void CFG_applyPalette(const char *name, const uint32_t colors[7])
 void CFG_clearPalette(void)
 {
     setPaletteNameRaw("");
+    if (!cfg_initializing)
+        cfg_dirty = true;
 }
 
 void CFG_selectCustomPalette(void)
@@ -699,6 +714,8 @@ void CFG_selectCustomPalette(void)
         for (int i = 0; i < 7; i++)
             CFG_setColor(i + 1, settings.customColors[i]);
     setPaletteNameRaw("");
+    if (!cfg_initializing)
+        cfg_dirty = true;
 }
 
 bool CFG_getShowFolderNamesAtRoot(void)
@@ -1622,6 +1639,9 @@ void CFG_get(const char *key, char *value)
 
 void CFG_sync(void)
 {
+    if (cfg_initializing)
+        return;
+
     // write to file
     char settingsPath[MAX_PATH];
     const char *shared_userdata = getenv("SHARED_USERDATA_PATH");
@@ -1713,6 +1733,7 @@ void CFG_sync(void)
     fprintf(file, "inputPromptStyle=%i\n", settings.inputPromptStyle);
 
     fclose(file);
+    cfg_dirty = false;
 }
 
 void CFG_print(void)
@@ -1795,5 +1816,6 @@ void CFG_print(void)
 
 void CFG_quit(void)
 {
-    CFG_sync();
+    if (cfg_dirty)
+        CFG_sync();
 }

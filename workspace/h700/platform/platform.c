@@ -807,28 +807,57 @@ int PLAT_shouldWake(void) {
 
 ///////////////////////////////
 
+#include "cpufreq.h"
+
+static void h700_set_gpu_floor(int use_max) {
+	static struct { char path[256]; unsigned long lo, hi; } devs[4];
+	static int count = 0;
+
+	if (count == 0) {
+		DIR *dir = opendir("/sys/class/devfreq");
+		if (!dir) return;
+		struct dirent *ent;
+		while ((ent = readdir(dir)) != NULL && count < 4) {
+			if (!strstr(ent->d_name, "gpu")) continue;
+			char avail[256], minp[256];
+			snprintf(avail, sizeof(avail), "/sys/class/devfreq/%s/available_frequencies", ent->d_name);
+			snprintf(minp, sizeof(minp), "/sys/class/devfreq/%s/min_freq", ent->d_name);
+			FILE *fp = (access(minp, W_OK) == 0) ? fopen(avail, "r") : NULL;
+			if (!fp) continue;
+			unsigned long v, lo = 0, hi = 0;
+			int ok = 0;
+			while (fscanf(fp, "%lu", &v) == 1) {
+				if (!ok || v < lo) lo = v;
+				if (!ok || v > hi) hi = v;
+				ok = 1;
+			}
+			fclose(fp);
+			if (ok) {
+				snprintf(devs[count].path, sizeof(devs[count].path), "%s", minp);
+				devs[count].lo = lo;
+				devs[count].hi = hi;
+				count++;
+			}
+		}
+		closedir(dir);
+	}
+
+	for (int i = 0; i < count; i++) {
+		char buf[32];
+		snprintf(buf, sizeof(buf), "%lu\n", use_max ? devs[i].hi : devs[i].lo);
+		putFile(devs[i].path, buf);
+	}
+}
+
 void PLAT_setCPUSpeed(int speed) {
-	const char* mode;
-	switch (speed) {
-		case CPU_SPEED_AUTO: mode = "auto"; break;
-		case CPU_SPEED_PERFORMANCE: mode = "performance"; break;
-		case CPU_SPEED_POWERSAVE: mode = "powersave"; break;
-		default: return;
-	}
-	
-	const char* system_path = getenv("SYSTEM_PATH");
-	if (!system_path) {
-		LOG_info("WARNING: SYSTEM_PATH not set, cannot run governor script\n");
-		return;
-	}
-	char cmd[512];
-	int n = snprintf(cmd, sizeof(cmd), "sh \"%s/bin/governor.sh\" \"%s\"", system_path, mode);
-	if (n < 0 || n >= (int)sizeof(cmd)) {
-		LOG_info("WARNING: SYSTEM_PATH too long for governor script path\n");
-		return;
-	}
-	int ret = system(cmd);
-	if (ret != 0) LOG_info("WARNING: governor script exited with status %d for mode '%s'\n", ret, mode);
+	const char *gov = (speed == CPU_SPEED_PERFORMANCE) ? "performance" :
+		(speed == CPU_SPEED_AUTO || speed == CPU_SPEED_POWERSAVE) ? "schedutil" : NULL;
+	if (!gov) return;
+	CpuFreqCap cap = (speed == CPU_SPEED_POWERSAVE) ? CPUFREQ_TARGET_OR_MID : CPUFREQ_MAX;
+	unsigned long target = (speed == CPU_SPEED_POWERSAVE) ? 936000UL : 0;
+	if (!cpufreq_apply_policy("/sys/devices/system/cpu/cpufreq/policy0", gov, cap, target))
+		cpufreq_apply_policy("/sys/devices/system/cpu/cpu0/cpufreq", gov, cap, target);
+	h700_set_gpu_floor(speed != CPU_SPEED_POWERSAVE);
 }
 
 #define MAX_STRENGTH 0xFFFF

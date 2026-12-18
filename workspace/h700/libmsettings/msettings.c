@@ -14,6 +14,7 @@
 
 #include "displaycal.h"
 #include "msettings.h"
+#include "msettings_shm.h"
 #include "sunxi_display2_min.h"
 
 ///////////////////////////////////////
@@ -161,35 +162,46 @@ static int loadSettings(void) {
 }
 
 static inline void SaveSettings(void);
+static int get_audiocodec_card_num(void);
 static int hdmi_needs_lcd_restore = 0;
+static Settings FallbackSettings;
+static int using_fallback = 0;
 
 void InitSettings(void) {
+	if (settings) QuitSettings();
+	using_fallback = 0;
 	int needs_save = 0;
 	applyDisplayCalDefaultsForDevice(&DefaultSettings);
 
 	sprintf(SettingsPath, "%s/msettings.bin", getenv("USERDATA_PATH"));
 	
-	shm_fd = shm_open(SHM_KEY, O_RDWR | O_CREAT | O_EXCL, 0644); // see if it exists
-	if (shm_fd==-1 && errno==EEXIST) { // already exists
-		// puts("Settings client");
-		shm_fd = shm_open(SHM_KEY, O_RDWR, 0644);
-		settings = mmap(NULL, shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
-	}
-	else { // host
-		// puts("Settings host"); // keymon
-		is_host = 1;
-		// we created it so set initial size and populate
-		ftruncate(shm_fd, shm_size);
-		settings = mmap(NULL, shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
-
+	int lock_fd = msettings_shm_lock();
+	if (lock_fd >= 0)
+		settings = msettings_shm_open(SHM_KEY, shm_size, &shm_fd, &is_host);
+	if (is_host) {
 		memcpy(settings, &DefaultSettings, shm_size);
 		if (!loadSettings())
 			needs_save = 1;
 		settings->audiosink = AUDIO_SINK_DEFAULT;
 	}
+	msettings_shm_unlock(lock_fd);
+	if (!settings) {
+		FallbackSettings = DefaultSettings;
+		FallbackSettings.audiosink = AUDIO_SINK_DEFAULT;
+		settings = &FallbackSettings;
+		using_fallback = 1;
+		return;
+	}
 
 	if (is_host) {
-		system("amixer -q sset 'SPK' on; amixer -q sset 'LINEOUT' on; amixer -q sset 'OutputL Mixer DACL' on; amixer -q sset 'OutputR Mixer DACR' on >/dev/null 2>&1");
+		int card = get_audiocodec_card_num();
+		if (card < 0) card = 0;
+		char cmd[320];
+		snprintf(cmd, sizeof(cmd),
+			"amixer -c %d -q sset 'SPK' on; amixer -c %d -q sset 'LINEOUT' on; "
+			"amixer -c %d -q sset 'OutputL Mixer DACL' on; amixer -c %d -q sset 'OutputR Mixer DACR' on >/dev/null 2>&1",
+			card, card, card, card);
+		system(cmd);
 		SetRawVolume(scaleVolume(GetVolume()));
 		SetRawBrightness(scaleBrightness(GetBrightness()));
 		SetRawColortemp(scaleColortemp(GetColortemp()));
@@ -215,10 +227,13 @@ int InitializedSettings(void) {
 	return (settings != NULL);
 }
 void QuitSettings(void) {
-	munmap(settings, shm_size);
-	if (is_host) shm_unlink(SHM_KEY);
+	if (!settings) return;
+	msettings_shm_close(SHM_KEY, settings, shm_size, &shm_fd, &is_host, using_fallback);
+	settings = NULL;
+	using_fallback = 0;
 }
 static inline void SaveSettings(void) {
+	if (!settings || using_fallback) return;
 	int fd = open(SettingsPath, O_CREAT|O_WRONLY|O_TRUNC, 0644);
 	if (fd>=0) {
 		write(fd, settings, shm_size);

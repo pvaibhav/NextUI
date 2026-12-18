@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include <msettings.h>
+#include "keymon_input.h"
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -142,16 +143,19 @@ int main (int argc, char *argv[]) {
 
 	pthread_create(&mute_pt, NULL, &watchMute, NULL);
 
-	char path[32];
-	struct pollfd fds[INPUT_COUNT];
+	int inotify_fd = keymon_watch_input_dir();
+	struct pollfd fds[INPUT_COUNT + 1];
 	for (int i=0; i<INPUT_COUNT; i++) {
-		sprintf(path, "/dev/input/event%i", i);
-		inputs[i] = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-		fds[i].fd = inputs[i];
+		inputs[i] = -1;
+		fds[i].fd = -1;
 		fds[i].events = POLLIN;
+		fds[i].revents = 0;
 	}
+	fds[INPUT_COUNT].fd = inotify_fd;
+	fds[INPUT_COUNT].events = POLLIN;
+	fds[INPUT_COUNT].revents = 0;
+	keymon_open_missing_inputs(inputs, fds, INPUT_COUNT);
 	
-	uint32_t input;
 	uint32_t val;
 	uint32_t menu_pressed = 0;
 	uint32_t menu2_pressed = 0;
@@ -177,10 +181,22 @@ int main (int argc, char *argv[]) {
 			if (timeout < 0 || t < timeout) timeout = t;
 		}
 		struct timespec ts = { timeout / 1000, (timeout % 1000) * 1000000L };
-		ppoll(fds, INPUT_COUNT, timeout < 0 ? NULL : &ts, &waitmask);
+		ppoll(fds, INPUT_COUNT + 1, timeout < 0 ? NULL : &ts, &waitmask);
 		if (quit) break;
-		for (int i=0; i<INPUT_COUNT; i++)
-			if (fds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) fds[i].fd = -1; // gone; would wake poll forever
+		int disconnected = 0;
+		for (int i=0; i<INPUT_COUNT; i++) {
+			if (fds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+				keymon_close_input(inputs, fds, i); // gone; would wake poll forever
+				disconnected = 1;
+			}
+		}
+		if (fds[INPUT_COUNT].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+			close(inotify_fd);
+			inotify_fd = -1;
+			fds[INPUT_COUNT].fd = -1;
+		} else if (fds[INPUT_COUNT].revents & POLLIN) {
+			keymon_drain_input_watch(inotify_fd, inputs, fds, INPUT_COUNT);
+		}
 
 		now = now_ms();
 		ignore = resumed; // ignore input that arrived during sleep
@@ -189,8 +205,9 @@ int main (int argc, char *argv[]) {
 		int jack = -1;
 		
 		for (int i=0; i<INPUT_COUNT; i++) {
-			input = inputs[i];
-			while(read(input, &ev, sizeof(ev))==sizeof(ev)) {
+			if (inputs[i] < 0) continue;
+			ssize_t r;
+			while ((r = read(inputs[i], &ev, sizeof(ev))) == sizeof(ev)) {
 				got_input = 1;
 				if (ignore) continue;
 				val = ev.value;
@@ -222,17 +239,22 @@ int main (int argc, char *argv[]) {
 					break;
 				}
 			}
+			if (r < 0 && errno == ENODEV) {
+				keymon_close_input(inputs, fds, i);
+				disconnected = 1;
+			}
 		}
+		if (disconnected) keymon_open_missing_inputs(inputs, fds, INPUT_COUNT);
 		
 		// A stop can land between ppoll and these reads. Consume a pending resume
 		// after draining the descriptors, before applying any of their events.
 		while (sigtimedwait(&continued, NULL, &no_wait) == SIGCONT) {
 			ignore = 1;
 			for (int i = 0; i < INPUT_COUNT; i++)
-				while (read(inputs[i], &ev, sizeof(ev)) == sizeof(ev)) {}
+				if (inputs[i] >= 0) while (read(inputs[i], &ev, sizeof(ev)) == sizeof(ev)) {}
 		}
 		if (!ignore && jack >= 0) SetJack(jack);
-		if (ignore) {
+		if (ignore || disconnected) {
 			menu_pressed = 0;
 			menu2_pressed = 0;
 			up_pressed = up_just_pressed = 0;
@@ -286,7 +308,8 @@ int main (int argc, char *argv[]) {
 	}
 
 	for (int i=0; i<INPUT_COUNT; i++)
-		close(inputs[i]);
+		keymon_close_input(inputs, fds, i);
+	if (inotify_fd >= 0) close(inotify_fd);
 	
 	pthread_cancel(mute_pt);
 	pthread_join(mute_pt, NULL);

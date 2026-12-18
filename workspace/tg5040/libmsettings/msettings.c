@@ -14,6 +14,7 @@
 
 #include "displaycal.h"
 #include "msettings.h"
+#include "msettings_shm.h"
 
 ///////////////////////////////////////
 
@@ -390,8 +391,13 @@ static void init_audiocodec_defaults(void) {
 
 static inline void SaveSettings(void);
 static void applyMuteInputModifiers(void);
+static void applyMuteState(void);
+static Settings FallbackSettings;
+static int using_fallback = 0;
 
 void InitSettings(void) {
+	if (settings) QuitSettings();
+	using_fallback = 0;
 	int needs_save = 0;
 	char* device = getenv("DEVICE");
 	is_brick = exactMatch("brick", device);
@@ -402,19 +408,10 @@ void InitSettings(void) {
 	
 	sprintf(SettingsPath, "%s/msettings.bin", getenv("USERDATA_PATH"));
 	
-	shm_fd = shm_open(SHM_KEY, O_RDWR | O_CREAT | O_EXCL, 0644); // see if it exists
-	if (shm_fd==-1 && errno==EEXIST) { // already exists
-		// puts("Settings client");
-		shm_fd = shm_open(SHM_KEY, O_RDWR, 0644);
-		settings = mmap(NULL, shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
-	}
-	else { // host
-		// puts("Settings host"); // keymon
-		is_host = 1;
-		// we created it so set initial size and populate
-		ftruncate(shm_fd, shm_size);
-		settings = mmap(NULL, shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
-
+	int lock_fd = msettings_shm_lock();
+	if (lock_fd >= 0)
+		settings = msettings_shm_open(SHM_KEY, shm_size, &shm_fd, &is_host);
+	if (is_host) {
 		// peek the first int from fd, it's the version
 		int version = peekVersion(SettingsPath);
 		if(version > 0) {
@@ -611,13 +608,22 @@ void InitSettings(void) {
 		settings->mute = 0;
 		settings->audiosink = AUDIO_SINK_DEFAULT;
 	}
+	msettings_shm_unlock(lock_fd);
+	if (!settings) {
+		FallbackSettings = DefaultSettings;
+		FallbackSettings.mute = 0;
+		FallbackSettings.audiosink = AUDIO_SINK_DEFAULT;
+		settings = &FallbackSettings;
+		using_fallback = 1;
+		return;
+	}
 
 	if (is_host) {
 		init_audiocodec_defaults();
-		SetMute(settings->mute);
+		applyMuteState();
 		if (needs_save) SaveSettings();
 	} else if (settings->mute) {
-		SetMute(settings->mute);
+		applyMuteState();
 	} else {
 		applyMuteInputModifiers();
 		if (GetAudioSink() == AUDIO_SINK_DEFAULT)
@@ -628,10 +634,13 @@ int InitializedSettings(void) {
 	return (settings != NULL);
 }
 void QuitSettings(void) {
-	munmap(settings, shm_size);
-	if (is_host) shm_unlink(SHM_KEY);
+	if (!settings) return;
+	msettings_shm_close(SHM_KEY, settings, shm_size, &shm_fd, &is_host, using_fallback);
+	settings = NULL;
+	using_fallback = 0;
 }
 static inline void SaveSettings(void) {
+	if (!settings || using_fallback) return;
 	int fd = open(SettingsPath, O_CREAT|O_WRONLY, 0644);
 	if (fd>=0) {
 		write(fd, settings, shm_size);
@@ -910,9 +919,7 @@ static void applyMuteInputModifiers(void) {
 		turboR2(settings->mute);
 }
 
-void SetMute(int value) {
-	settings->mute = value;
-
+static void applyMuteState(void) {
 	SetRawVolume(scaleVolume(GetVolume()));
 	SetRawBrightness(scaleBrightness(GetBrightness()));
 	SetRawColortemp(scaleColortemp(GetColortemp()));
@@ -921,6 +928,11 @@ void SetMute(int value) {
 	SetRawExposure(scaleExposure(GetExposure()));
 	applyDisplayCalSettings();
 	applyMuteInputModifiers();
+}
+
+void SetMute(int value) {
+	settings->mute = value;
+	applyMuteState();
 }
 
 void SetMutedBrightness(int value)

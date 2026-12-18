@@ -13,6 +13,7 @@
 #include <tinyalsa/mixer.h>
 
 #include "msettings.h"
+#include "msettings_shm.h"
 #include "displaycal.h"
 
 ///////////////////////////////////////
@@ -225,22 +226,23 @@ int peekVersion(const char *filename) {
 	return version;
 }
 
-void InitSettings(void) {	
+static inline void SaveSettings(void);
+static void applyMuteInputModifiers(void);
+static void applyMuteState(void);
+static int get_audiocodec_card_num(void);
+static Settings FallbackSettings;
+static int using_fallback = 0;
+
+void InitSettings(void) {
+	if (settings) QuitSettings();
+	using_fallback = 0;
+	int needs_save = 0;
 	sprintf(SettingsPath, "%s/msettings.bin", getenv("USERDATA_PATH"));
 	
-	shm_fd = shm_open(SHM_KEY, O_RDWR | O_CREAT | O_EXCL, 0644); // see if it exists
-	if (shm_fd==-1 && errno==EEXIST) { // already exists
-		// puts("Settings client");
-		shm_fd = shm_open(SHM_KEY, O_RDWR, 0644);
-		settings = mmap(NULL, shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
-	}
-	else { // host
-		// puts("Settings host"); // keymon
-		is_host = 1;
-		// we created it so set initial size and populate
-		ftruncate(shm_fd, shm_size);
-		settings = mmap(NULL, shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
-
+	int lock_fd = msettings_shm_lock();
+	if (lock_fd >= 0)
+		settings = msettings_shm_open(SHM_KEY, shm_size, &shm_fd, &is_host);
+	if (is_host) {
 		// peek the first int from fd, it's the version
 		int version = peekVersion(SettingsPath);
 		if(version > 0) {
@@ -253,6 +255,7 @@ void InitSettings(void) {
 				else {
 					// initialize with defaults
 					memcpy(settings, &DefaultSettings, shm_size);
+					needs_save = 1;
 
 					// overwrite with migrated data
 					if(version == 2) {
@@ -280,50 +283,69 @@ void InitSettings(void) {
 			else {
 				// load defaults
 				memcpy(settings, &DefaultSettings, shm_size);
+				needs_save = 1;
 			}
 		}
 		else {
 			// load defaults
 			memcpy(settings, &DefaultSettings, shm_size);
+			needs_save = 1;
 		}
 		
 		// these shouldn't be persisted
 		// settings->jack = 0;
 		settings->mute = 0;
+		settings->audiosink = AUDIO_SINK_DEFAULT;
+		settings->displaycal_mode = DISPLAYCAL_MODE_OFF;
 	}
-	// printf("brightness: %i\nspeaker: %i \n", settings->brightness, settings->speaker);
-	system("amixer");
-
-	// make sure all these volume-influencing controls are set to defaults, we will set volume with 'DAC Volume'
-	if(GetAudioSink() == AUDIO_SINK_DEFAULT) {	
-		system("amixer sset 'SPK' on");
-		system("amixer sset 'HPOUT' on");
-		system("amixer sset 'LINEOUTL' on");
-		system("amixer sset 'LINEOUTR' on");
-		system("amixer sset 'DACL DACR Swap' On");
-		//system("amixer sset 'HPOUT Gain' 7"); // resets itself on boot to 7, we dont necessarily need to modify
-		//system("amixer sset 'LINEOUT Gain' 19"); // resets itself on boot to 19, we dont necessarily need to modify
+	msettings_shm_unlock(lock_fd);
+	if (!settings) {
+		FallbackSettings = DefaultSettings;
+		FallbackSettings.mute = 0;
+		FallbackSettings.audiosink = AUDIO_SINK_DEFAULT;
+		FallbackSettings.displaycal_mode = DISPLAYCAL_MODE_OFF;
+		settings = &FallbackSettings;
+		using_fallback = 1;
+		return;
 	}
 
-	// This will implicitly update all other settings based on FN switch state
-	settings->displaycal_mode = DISPLAYCAL_MODE_OFF;
-	SetMute(settings->mute);
-
-	SetFanSpeed(settings->fanSpeed);
+	if (is_host) {
+		int card = get_audiocodec_card_num();
+		if (card < 0) card = 0;
+		char cmd[320];
+		snprintf(cmd, sizeof(cmd),
+			"amixer -c %d -q sset 'SPK' on; amixer -c %d -q sset 'HPOUT' on; "
+			"amixer -c %d -q sset 'LINEOUTL' on; amixer -c %d -q sset 'LINEOUTR' on; "
+			"amixer -c %d -q sset 'DACL DACR Swap' On >/dev/null 2>&1",
+			card, card, card, card, card);
+		system(cmd);
+		applyMuteState();
+		SetRawFanSpeed(scaleFanSpeed(settings->fanSpeed));
+		if (needs_save) SaveSettings();
+	} else if (settings->mute) {
+		applyMuteState();
+	} else {
+		applyMuteInputModifiers();
+		if (GetAudioSink() == AUDIO_SINK_DEFAULT)
+			SetRawVolume(scaleVolume(GetVolume()));
+	}
 }
 int InitializedSettings(void) {
 	return (settings != NULL);
 }
 void QuitSettings(void) {
-	munmap(settings, shm_size);
-	if (is_host) shm_unlink(SHM_KEY);
+	if (!settings) return;
+	msettings_shm_close(SHM_KEY, settings, shm_size, &shm_fd, &is_host, using_fallback);
+	settings = NULL;
+	using_fallback = 0;
 }
 static inline void SaveSettings(void) {
+	if (!settings || using_fallback) return;
 	int fd = open(SettingsPath, O_CREAT|O_WRONLY, 0644);
 	if (fd>=0) {
 		write(fd, settings, shm_size);
+		fsync(fd);
 		close(fd);
-		sync();
 	}
 }
 
@@ -568,17 +590,7 @@ void SetAudioSink(int value) {
 
 void SetHDMI(int value){};
 
-void SetMute(int value) {
-	settings->mute = value;
-
-	SetVolume(GetVolume());
-	SetBrightness(GetBrightness());
-	SetColortemp(GetColortemp());
-	SetContrast(GetContrast());
-	SetSaturation(GetSaturation());
-	SetExposure(GetExposure());
-	applyDisplayCalSettings();
-
+static void applyMuteInputModifiers(void) {
 	if(GetMuteTurboA())
 		turboA(settings->mute);
 	if(GetMuteTurboB())
@@ -595,6 +607,22 @@ void SetMute(int value) {
 		turboR1(settings->mute);
 	if(GetMuteTurboR2())
 		turboR2(settings->mute);
+}
+
+static void applyMuteState(void) {
+	SetRawVolume(scaleVolume(GetVolume()));
+	SetRawBrightness(scaleBrightness(GetBrightness()));
+	SetRawColortemp(scaleColortemp(GetColortemp()));
+	SetRawContrast(scaleContrast(GetContrast()));
+	SetRawSaturation(scaleSaturation(GetSaturation()));
+	SetRawExposure(scaleExposure(GetExposure()));
+	applyDisplayCalSettings();
+	applyMuteInputModifiers();
+}
+
+void SetMute(int value) {
+	settings->mute = value;
+	applyMuteState();
 }
 
 void SetMutedBrightness(int value)
@@ -970,8 +998,8 @@ static int get_a2dp_simple_control_name(char *buf, size_t buflen) {
     return 0;
 }
 
-static int get_usbc_card_num() {
-	FILE *fp = popen("cat /proc/asound/cards", "r");
+static int get_usbc_card_num(void) {
+	FILE *fp = fopen("/proc/asound/cards", "r");
 	if (!fp) return -1;
 
 	char line[256];
@@ -979,18 +1007,18 @@ static int get_usbc_card_num() {
 		if (strstr(line, "audiocodec") == NULL) { // skip the built-in codec
 			int card_num;
 			if (sscanf(line, " %d ", &card_num) == 1) {
-				pclose(fp);
+				fclose(fp);
 				return card_num;
 			}
 		}
 	}
 
-	pclose(fp);
+	fclose(fp);
 	return -1;
 }
 
-static int get_audiocodec_card_num() {
-	FILE *fp = popen("cat /proc/asound/cards", "r");
+static int get_audiocodec_card_num(void) {
+	FILE *fp = fopen("/proc/asound/cards", "r");
 	if (!fp) return -1;
 
 	char line[256];
@@ -998,13 +1026,13 @@ static int get_audiocodec_card_num() {
 		if (strstr(line, "audiocodec") != NULL) { // look for the built-in codec
 			int card_num;
 			if (sscanf(line, " %d ", &card_num) == 1) {
-				pclose(fp);
+				fclose(fp);
 				return card_num;
 			}
 		}
 	}
 
-	pclose(fp);
+	fclose(fp);
 	return -1;
 }
 

@@ -14,6 +14,7 @@
 
 #include "displaycal.h"
 #include "msettings.h"
+#include "msettings_shm.h"
 #include "sunxi_display2_min.h"
 
 ///////////////////////////////////////
@@ -141,77 +142,103 @@ static void applyDisplayCalDefaultsForDevice(Settings *target) {
 // Accept only a complete record; old prerelease and damaged files use defaults.
 // V1 and V2 share the same layout, so V1 migrates with a plain version bump:
 // persisted enabled 0/1 already equals OFF/ON.
-static void loadSettings(void) {
+// Returns 1 if an up-to-date record was loaded, 0 if defaults/migration need saving.
+static int loadSettings(void) {
 	FILE *file = fopen(SettingsPath, "rb");
-	if (!file) return;
+	if (!file) return 0;
 
+	int up_to_date = 0;
 	Settings saved;
 	if (fread(&saved, sizeof(saved), 1, file) == 1 &&
 		(saved.version == 1 || saved.version == SETTINGS_VERSION) &&
 		fgetc(file) == EOF && !ferror(file)) {
+		up_to_date = (saved.version == SETTINGS_VERSION);
 		saved.version = SETTINGS_VERSION;
 		saved.displaycal_mode = DisplayCal_clampModeValue(saved.displaycal_mode);
 		memcpy(settings, &saved, sizeof(saved));
 	}
 	fclose(file);
+	return up_to_date;
 }
 
+static inline void SaveSettings(void);
+static int get_audiocodec_card_num(void);
+static int hdmi_needs_lcd_restore = 0;
+static Settings FallbackSettings;
+static int using_fallback = 0;
+
 void InitSettings(void) {
+	if (settings) QuitSettings();
+	using_fallback = 0;
+	int needs_save = 0;
 	applyDisplayCalDefaultsForDevice(&DefaultSettings);
 
 	sprintf(SettingsPath, "%s/msettings.bin", getenv("USERDATA_PATH"));
 	
-	shm_fd = shm_open(SHM_KEY, O_RDWR | O_CREAT | O_EXCL, 0644); // see if it exists
-	if (shm_fd==-1 && errno==EEXIST) { // already exists
-		// puts("Settings client");
-		shm_fd = shm_open(SHM_KEY, O_RDWR, 0644);
-		settings = mmap(NULL, shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
-	}
-	else { // host
-		// puts("Settings host"); // keymon
-		is_host = 1;
-		// we created it so set initial size and populate
-		ftruncate(shm_fd, shm_size);
-		settings = mmap(NULL, shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
-
+	int lock_fd = msettings_shm_lock();
+	if (lock_fd >= 0)
+		settings = msettings_shm_open(SHM_KEY, shm_size, &shm_fd, &is_host);
+	if (is_host) {
 		memcpy(settings, &DefaultSettings, shm_size);
-		loadSettings();
+		if (!loadSettings())
+			needs_save = 1;
+		settings->audiosink = AUDIO_SINK_DEFAULT;
 	}
-	// printf("brightness: %i\nspeaker: %i \n", settings->brightness, settings->speaker);
-	// Log mixer state before changing routing to help diagnose Bluetooth/USB DAC issues.
-	system("amixer");
-
-	// Make sure the H700 codec is routed to speaker/lineout before NextUI owns volume.
-	if(GetAudioSink() == AUDIO_SINK_DEFAULT) {
-		system("amixer -q sset 'SPK' on >/dev/null 2>&1");
-		system("amixer -q sset 'LINEOUT' on >/dev/null 2>&1");
-		system("amixer -q sset 'OutputL Mixer DACL' on >/dev/null 2>&1");
-		system("amixer -q sset 'OutputR Mixer DACR' on >/dev/null 2>&1");
+	msettings_shm_unlock(lock_fd);
+	if (!settings) {
+		FallbackSettings = DefaultSettings;
+		FallbackSettings.audiosink = AUDIO_SINK_DEFAULT;
+		settings = &FallbackSettings;
+		using_fallback = 1;
+		return;
 	}
 
-	// Apply the current hardware settings without TrimUI FN-switch overrides.
-	SetVolume(GetVolume());
-	SetBrightness(GetBrightness());
-	SetColortemp(GetColortemp());
-	SetContrast(GetContrast());
-	SetSaturation(GetSaturation());
-	SetExposure(GetExposure());
-	if (settings->displaycal_mode != DISPLAYCAL_MODE_OFF)
-		SetRawDisplayCal(settings->displaycal_mode, settings->displaycal_red_gain, settings->displaycal_green_gain, settings->displaycal_blue_gain);
+	if (is_host) {
+		int card = get_audiocodec_card_num();
+		if (card < 0) card = 0;
+		char cmd[320];
+		snprintf(cmd, sizeof(cmd),
+			"amixer -c %d -q sset 'SPK' on; amixer -c %d -q sset 'LINEOUT' on; "
+			"amixer -c %d -q sset 'OutputL Mixer DACL' on; amixer -c %d -q sset 'OutputR Mixer DACR' on >/dev/null 2>&1",
+			card, card, card, card);
+		system(cmd);
+		SetRawVolume(scaleVolume(GetVolume()));
+		SetRawBrightness(scaleBrightness(GetBrightness()));
+		SetRawColortemp(scaleColortemp(GetColortemp()));
+		SetRawContrast(scaleContrast(GetContrast()));
+		SetRawSaturation(scaleSaturation(GetSaturation()));
+		SetRawExposure(scaleExposure(GetExposure()));
+		if (settings->displaycal_mode != DISPLAYCAL_MODE_OFF)
+			SetRawDisplayCal(settings->displaycal_mode, settings->displaycal_red_gain, settings->displaycal_green_gain, settings->displaycal_blue_gain);
+		if (needs_save) SaveSettings();
+	} else {
+		if (GetAudioSink() == AUDIO_SINK_DEFAULT)
+			SetRawVolume(scaleVolume(GetVolume()));
+		if (hdmi_needs_lcd_restore) {
+			hdmi_needs_lcd_restore = 0;
+			SetRawBrightness(scaleBrightness(GetBrightness()));
+			SetRawColortemp(scaleColortemp(GetColortemp()));
+			if (settings->displaycal_mode != DISPLAYCAL_MODE_OFF)
+				SetRawDisplayCal(settings->displaycal_mode, settings->displaycal_red_gain, settings->displaycal_green_gain, settings->displaycal_blue_gain);
+		}
+	}
 }
 int InitializedSettings(void) {
 	return (settings != NULL);
 }
 void QuitSettings(void) {
-	munmap(settings, shm_size);
-	if (is_host) shm_unlink(SHM_KEY);
+	if (!settings) return;
+	msettings_shm_close(SHM_KEY, settings, shm_size, &shm_fd, &is_host, using_fallback);
+	settings = NULL;
+	using_fallback = 0;
 }
 static inline void SaveSettings(void) {
+	if (!settings || using_fallback) return;
 	int fd = open(SettingsPath, O_CREAT|O_WRONLY|O_TRUNC, 0644);
 	if (fd>=0) {
 		write(fd, settings, shm_size);
+		fsync(fd);
 		close(fd);
-		sync();
 	}
 }
 
@@ -587,14 +614,15 @@ void SetHDMI(int value) {
 	// panel stays dark unless we re-apply here, after the switch.
 	if (!value) {
 		if (settings) {
-			SetBrightness(GetBrightness());
-			SetColortemp(GetColortemp());
+			SetRawBrightness(scaleBrightness(GetBrightness()));
+			SetRawColortemp(scaleColortemp(GetColortemp()));
 			applyDisplayCalSettings();
 		}
 		else {
 			// process hasn't mapped the settings shm yet (e.g. minarch races a
 			// cable change during startup); a visible panel beats a dark one,
 			// the correct value is re-applied on the next InitSettings
+			hdmi_needs_lcd_restore = 1;
 			SetRawBrightness(96);
 		}
 	}
@@ -793,8 +821,8 @@ static int get_a2dp_simple_control_name(char *buf, size_t buflen) {
     return 0;
 }
 
-static int get_usbc_card_num() {
-	FILE *fp = popen("cat /proc/asound/cards", "r");
+static int get_usbc_card_num(void) {
+	FILE *fp = fopen("/proc/asound/cards", "r");
 	if (!fp) return -1;
 
 	char line[256];
@@ -802,18 +830,18 @@ static int get_usbc_card_num() {
 		if (strstr(line, "audiocodec") == NULL) { // skip the built-in codec
 			int card_num;
 			if (sscanf(line, " %d ", &card_num) == 1) {
-				pclose(fp);
+				fclose(fp);
 				return card_num;
 			}
 		}
 	}
 
-	pclose(fp);
+	fclose(fp);
 	return -1;
 }
 
-static int get_audiocodec_card_num() {
-	FILE *fp = popen("cat /proc/asound/cards", "r");
+static int get_audiocodec_card_num(void) {
+	FILE *fp = fopen("/proc/asound/cards", "r");
 	if (!fp) return -1;
 
 	char line[256];
@@ -821,13 +849,13 @@ static int get_audiocodec_card_num() {
 		if (strstr(line, "audiocodec") != NULL) { // look for the built-in codec
 			int card_num;
 			if (sscanf(line, " %d ", &card_num) == 1) {
-				pclose(fp);
+				fclose(fp);
 				return card_num;
 			}
 		}
 	}
 
-	pclose(fp);
+	fclose(fp);
 	return -1;
 }
 

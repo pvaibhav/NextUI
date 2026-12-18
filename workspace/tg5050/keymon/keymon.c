@@ -10,6 +10,7 @@
 #include <signal.h>
 
 #include <msettings.h>
+#include "keymon_input.h"
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -97,13 +98,11 @@ int main (int argc, char *argv[]) {
 	InitSettings();
 	pthread_create(&mute_pt, NULL, &watchMute, NULL);
 
-	char path[32];
-	for (int i=0; i<INPUT_COUNT; i++) {
-		sprintf(path, "/dev/input/event%i", i);
-		inputs[i] = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-	}
+	int inotify_fd = keymon_watch_input_dir();
+	for (int i=0; i<INPUT_COUNT; i++)
+		inputs[i] = -1;
+	keymon_open_missing_inputs(inputs, NULL, INPUT_COUNT);
 	
-	uint32_t input;
 	uint32_t val;
 	uint32_t menu_pressed = 0;
 	uint32_t menu2_pressed = 0;
@@ -126,13 +125,16 @@ int main (int argc, char *argv[]) {
 	ignore = 0;
 	
 	while (!quit) {
+		keymon_drain_input_watch(inotify_fd, inputs, NULL, INPUT_COUNT);
 		gettimeofday(&tod, NULL);
 		now = tod.tv_sec * 1000 + tod.tv_usec / 1000;
 		if (now-then>1000) ignore = 1; // ignore input that arrived during sleep
 		
+		int disconnected = 0;
 		for (int i=0; i<INPUT_COUNT; i++) {
-			input = inputs[i];
-			while(read(input, &ev, sizeof(ev))==sizeof(ev)) {
+			if (inputs[i] < 0) continue;
+			ssize_t r;
+			while ((r = read(inputs[i], &ev, sizeof(ev))) == sizeof(ev)) {
 				if (ignore) continue;
 				val = ev.value;
 				if (ev.type==EV_SW) {
@@ -163,9 +165,14 @@ int main (int argc, char *argv[]) {
 					break;
 				}
 			}
+			if (r < 0 && errno == ENODEV) {
+				keymon_close_input(inputs, NULL, i);
+				disconnected = 1;
+			}
 		}
+		if (disconnected) keymon_open_missing_inputs(inputs, NULL, INPUT_COUNT);
 		
-		if (ignore) {
+		if (ignore || disconnected) {
 			menu_pressed = 0;
 			menu2_pressed = 0;
 			up_pressed = up_just_pressed = 0;
@@ -221,7 +228,8 @@ int main (int argc, char *argv[]) {
 	}
 
 	for (int i=0; i<INPUT_COUNT; i++)
-		close(inputs[i]);
+		keymon_close_input(inputs, NULL, i);
+	if (inotify_fd >= 0) close(inotify_fd);
 	
 	pthread_cancel(mute_pt);
 	pthread_join(mute_pt, NULL);

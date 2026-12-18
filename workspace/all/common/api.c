@@ -580,9 +580,8 @@ SDL_Surface *GFX_init(int mode)
 	if(mode == MODE_MAIN)
 		GFX_setClearColor(mapUint(CFG_getColor(COLOR_BACKGROUND)));
 
-	// We always have to symlink, does not depend on NTP being enabled
-	PLAT_initTimezones();
-	PLAT_setCurrentTimezone(PLAT_getCurrentTimezone());
+	// Ensure boot timezone symlink is present without rewriting persistent config
+	PLAT_syncTimezone();
 
 	PLAT_initLid();
 	LEDS_initLeds();
@@ -5066,6 +5065,7 @@ FALLBACK_IMPLEMENTATION void PLAT_initTimezones() {}
 FALLBACK_IMPLEMENTATION void PLAT_getTimezones(char timezones[MAX_TIMEZONES][MAX_TZ_LENGTH], int *tz_count) { tz_count = 0; }
 FALLBACK_IMPLEMENTATION char *PLAT_getCurrentTimezone() { return "Foo/Bar"; }
 FALLBACK_IMPLEMENTATION void PLAT_setCurrentTimezone(const char *tz) {}
+FALLBACK_IMPLEMENTATION void PLAT_syncTimezone(void) {}
 FALLBACK_IMPLEMENTATION bool PLAT_getNetworkTimeSync(void) { return true; }
 FALLBACK_IMPLEMENTATION void PLAT_setNetworkTimeSync(bool on) {}
 

@@ -775,6 +775,14 @@ void PLAT_setCurrentTimezone(const char* tz) {
 	system("hwclock -u -w && hwclock --systz -u");
 }
 
+void PLAT_syncTimezone(void) {
+	if (access("/tmp/localtime", F_OK) == 0) return;
+	PLAT_initTimezones();
+	char *tz = PLAT_getCurrentTimezone();
+	if (tz && tz[0]) PLAT_setCurrentTimezone(tz);
+	free(tz);
+}
+
 bool PLAT_getNetworkTimeSync(void) {
 	return CFG_getNTP();
 }

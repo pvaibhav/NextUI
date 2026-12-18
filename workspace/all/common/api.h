@@ -833,6 +833,7 @@ void PLAT_initTimezones();
 void PLAT_getTimezones(char timezones[MAX_TIMEZONES][MAX_TZ_LENGTH], int *tz_count);
 char *PLAT_getCurrentTimezone();
 void PLAT_setCurrentTimezone(const char*);
+void PLAT_syncTimezone(void);
 bool PLAT_getNetworkTimeSync(void);
 void PLAT_setNetworkTimeSync(bool on);
 

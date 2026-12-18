@@ -275,28 +275,22 @@ int PLAT_supportsDeepSleep(void) { return 1; }
 
 ///////////////////////////////
 
+#include "cpufreq.h"
+
 void PLAT_setCPUSpeed(int speed) {
-	const char* mode;
 	switch (speed) {
-		case CPU_SPEED_AUTO: mode = "auto"; break;
-		case CPU_SPEED_PERFORMANCE: mode = "performance"; break;
-		case CPU_SPEED_POWERSAVE: mode = "powersave"; break;
-		default: return;
+		case CPU_SPEED_AUTO:
+			cpufreq_apply_policy("/sys/devices/system/cpu/cpufreq/policy0", "schedutil", CPUFREQ_SECOND_MAX, 0);
+			break;
+		case CPU_SPEED_PERFORMANCE:
+			cpufreq_apply_policy("/sys/devices/system/cpu/cpufreq/policy0", "performance", CPUFREQ_MAX, 0);
+			break;
+		case CPU_SPEED_POWERSAVE:
+			cpufreq_apply_policy("/sys/devices/system/cpu/cpufreq/policy0", "schedutil", CPUFREQ_TARGET_OR_MID, 1008000UL);
+			break;
+		default:
+			return;
 	}
-	
-	const char* system_path = getenv("SYSTEM_PATH");
-	if (!system_path) {
-		LOG_info("WARNING: SYSTEM_PATH not set, cannot run governor script\n");
-		return;
-	}
-	char cmd[512];
-	int n = snprintf(cmd, sizeof(cmd), "sh \"%s/bin/governor.sh\" \"%s\"", system_path, mode);
-	if (n < 0 || n >= (int)sizeof(cmd)) {
-		LOG_info("WARNING: SYSTEM_PATH too long for governor script path\n");
-		return;
-	}
-	int ret = system(cmd);
-	if (ret != 0) LOG_info("WARNING: governor script exited with status %d for mode '%s'\n", ret, mode);
 }
 
 #define MAX_STRENGTH 0xFFFF

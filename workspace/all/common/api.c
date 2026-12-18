@@ -341,6 +341,10 @@ static struct PWR_Context
 	SDL_atomic_t is_online;
 	SDL_atomic_t update_secs;
 	SDL_atomic_t poll_network_status;
+	SDL_mutex *monitor_mutex;
+	SDL_cond *monitor_cond;
+	int monitor_stop;
+	int monitor_wake;
 } pwr = {0};
 
 static struct SND_Context
@@ -4260,29 +4264,47 @@ static void PWR_updateNetworkStatus(void)
 	}
 }
 
+static void PWR_signalMonitor(int stop)
+{
+	if (!pwr.monitor_mutex || !pwr.monitor_cond) return;
+	SDL_LockMutex(pwr.monitor_mutex);
+	if (stop) pwr.monitor_stop = 1;
+	else pwr.monitor_wake = 1;
+	SDL_CondSignal(pwr.monitor_cond);
+	SDL_UnlockMutex(pwr.monitor_mutex);
+}
+
 void PWR_updateFrequency(int secs, int updateWifi)
 {
-	if (secs > 0)
-		SDL_AtomicSet(&pwr.update_secs, secs);
-	SDL_AtomicSet(&pwr.poll_network_status, updateWifi);
+	int prev_poll = SDL_AtomicGet(&pwr.poll_network_status);
+	int prev_secs = SDL_AtomicGet(&pwr.update_secs);
+	if (secs > 0) SDL_AtomicSet(&pwr.update_secs, secs);
+	SDL_AtomicSet(&pwr.poll_network_status, updateWifi ? 1 : 0);
+	if ((!prev_poll && updateWifi) || (secs > 0 && secs < prev_secs))
+		PWR_signalMonitor(0);
 }
 
 static void *PWR_monitorBattery(void *arg)
 {
-	while (1)
-	{
-		struct PWR_Context *pwr_ctx = (struct PWR_Context *)arg;
+	struct PWR_Context *pwr_ctx = (struct PWR_Context *)arg;
+	while (1) {
 		int interval = SDL_AtomicGet(&pwr_ctx->update_secs);
-		if (interval <= 0)
-			interval = 1;
+		if (interval <= 0) interval = 1;
 		PWR_updateBatteryStatus();
 		PWR_updateNetworkStatus();
-		sleep(interval);
+		if (!pwr_ctx->monitor_mutex || !pwr_ctx->monitor_cond) { sleep(interval); continue; }
+		SDL_LockMutex(pwr_ctx->monitor_mutex);
+		if (!pwr_ctx->monitor_stop && !pwr_ctx->monitor_wake)
+			SDL_CondWaitTimeout(pwr_ctx->monitor_cond, pwr_ctx->monitor_mutex, (Uint32)interval * 1000U);
+		int stopping = pwr_ctx->monitor_stop;
+		pwr_ctx->monitor_wake = 0;
+		SDL_UnlockMutex(pwr_ctx->monitor_mutex);
+		if (stopping) break;
 	}
 	return NULL;
 }
 
-void PWR_init(void)
+void PWR_initWithOptions(int update_secs, int poll_network)
 {
 	pwr.can_sleep = 1;
 	pwr.can_poweroff = 1;
@@ -4294,8 +4316,12 @@ void PWR_init(void)
 
 	SDL_AtomicSet(&pwr.charge, PWR_LOW_CHARGE);
 
-	SDL_AtomicSet(&pwr.update_secs, 5);
-	SDL_AtomicSet(&pwr.poll_network_status, 1);
+	SDL_AtomicSet(&pwr.update_secs, update_secs > 0 ? update_secs : 5);
+	SDL_AtomicSet(&pwr.poll_network_status, poll_network ? 1 : 0);
+	pwr.monitor_mutex = SDL_CreateMutex();
+	pwr.monitor_cond = SDL_CreateCond();
+	pwr.monitor_stop = 0;
+	pwr.monitor_wake = 0;
 	pwr.initialized = 1;
 
 	if (CFG_getHaptics())
@@ -4306,14 +4332,22 @@ void PWR_init(void)
 	spawn_thread(&pwr.battery_pt, &PWR_monitorBattery, &pwr);
 	LOG_info("PWR_init complete\n");
 }
+
+void PWR_init(void)
+{
+	PWR_initWithOptions(5, 1);
+}
 void PWR_quit(void)
 {
-	if (!pwr.initialized)
-		return;
-
-	// cancel battery thread
-	pthread_cancel(pwr.battery_pt);
+	if (!pwr.initialized) return;
+	if (pwr.monitor_mutex && pwr.monitor_cond) PWR_signalMonitor(1);
+	else pthread_cancel(pwr.battery_pt);
 	pthread_join(pwr.battery_pt, NULL);
+	SDL_DestroyCond(pwr.monitor_cond);
+	SDL_DestroyMutex(pwr.monitor_mutex);
+	pwr.monitor_cond = NULL;
+	pwr.monitor_mutex = NULL;
+	pwr.initialized = 0;
 }
 
 int PWR_ignoreSettingInput(int btn, int show_setting)
@@ -4337,6 +4371,7 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
 
 	static int was_charging = -1;
 	if (was_charging == -1) was_charging = SDL_AtomicGet(&pwr.is_charging);
+	static int was_online = -1, was_bt = -1, was_sig = -2;
 
 	uint32_t now = SDL_GetTicks();
 	if (was_charging || PAD_anyPressed() || last_input_at == 0)
@@ -4352,6 +4387,12 @@ void PWR_update(int *_dirty, int *_show_setting, PWR_callback_t before_sleep, PW
 			dirty = 1;
 		}
 		checked_charge_at = now;
+	}
+	if (SDL_AtomicGet(&pwr.poll_network_status)) {
+		int is_online = SDL_AtomicGet(&pwr.is_online), has_bt = PLAT_btIsConnected(), sig = (int)PLAT_connectionStrength();
+		if (was_online != -1 && (was_online != is_online || was_bt != has_bt || was_sig != sig))
+			dirty = 1;
+		was_online = is_online; was_bt = has_bt; was_sig = sig;
 	}
 
 	if (PAD_justReleased(BTN_POWEROFF) || (power_pressed_at && now - power_pressed_at >= 1000))

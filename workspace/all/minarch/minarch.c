@@ -182,7 +182,7 @@ int main(int argc , char* argv[]) {
 	
 	LEDS_initLeds();
 	VIB_init();
-	PWR_init();
+	PWR_initWithOptions(PWR_UPDATE_FREQ_INGAME, 0);
 	if (!HAS_POWER_BUTTON)
 		PWR_disableSleep();
 	MSG_init();
@@ -237,8 +237,6 @@ int main(int argc , char* argv[]) {
 	Menu_initState(); // make ready for state shortcuts
 
 	PWR_disableAutosleep();
-	// we dont need five second updates while ingame, and wifi status isnt displayed either
-	PWR_updateFrequency(PWR_UPDATE_FREQ_INGAME, 0);
 
 	// force a vsync immediately before loop
 	// for better frame pacing?

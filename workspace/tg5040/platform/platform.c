@@ -759,18 +759,28 @@ char *PLAT_getCurrentTimezone() {
 
 	char *output = (char *)malloc(256);
 	if (!output) {
-		return false;
+		return NULL;
 	}
+	output[0] = '\0';
 	FILE *fp = popen("uci get system.@system[0].zonename", "r");
 	if (!fp) {
 		free(output);
-		return false;
+		return NULL;
 	}
-	fgets(output, 256, fp);
+	if (!fgets(output, 256, fp))
+		output[0] = '\0';
 	pclose(fp);
 	trimTrailingNewlines(output);
 
 	return output;
+}
+
+void PLAT_syncTimezone(void) {
+	if (access("/tmp/localtime", F_OK) == 0) return;
+	PLAT_initTimezones();
+	char *tz = PLAT_getCurrentTimezone();
+	if (tz && tz[0]) PLAT_setCurrentTimezone(tz);
+	free(tz);
 }
 
 void PLAT_setCurrentTimezone(const char* tz) {

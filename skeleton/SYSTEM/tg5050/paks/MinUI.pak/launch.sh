@@ -13,40 +13,14 @@
 
 export PLATFORM="tg5050"
 export SDCARD_PATH="/mnt/SDCARD"
-export BIOS_PATH="$SDCARD_PATH/Bios"
-export ROMS_PATH="$SDCARD_PATH/Roms"
-export SAVES_PATH="$SDCARD_PATH/Saves"
-export CHEATS_PATH="$SDCARD_PATH/Cheats"
-export SYSTEM_PATH="$SDCARD_PATH/.system/$PLATFORM"
-export CORES_PATH="$SYSTEM_PATH/cores"
-export USERDATA_PATH="$SDCARD_PATH/.userdata/$PLATFORM"
-export SHARED_USERDATA_PATH="$SDCARD_PATH/.userdata/shared"
-export LOGS_PATH="$USERDATA_PATH/logs"
-export HOOKS_PATH="$USERDATA_PATH/.hooks"
+. "$SDCARD_PATH/.system/common/launch.sh"
 export DATETIME_PATH="$SHARED_USERDATA_PATH/datetime.txt"
-export HOME="$USERDATA_PATH"
 
 #######################################
 
-if [ -f "/tmp/poweroff" ]; then
-	poweroff
-	exit 0
-fi
-if [ -f "/tmp/reboot" ]; then
-	reboot
-	exit 0
-fi
-
-#######################################
-
-mkdir -p "$BIOS_PATH"
-mkdir -p "$ROMS_PATH"
-mkdir -p "$SAVES_PATH"
-mkdir -p "$CHEATS_PATH"
-mkdir -p "$USERDATA_PATH"
-mkdir -p "$LOGS_PATH"
-mkdir -p "$HOOKS_PATH"
-mkdir -p "$SHARED_USERDATA_PATH/.minui"
+device_poweroff() { poweroff; }
+device_reboot() { reboot; }
+prepare_launch
 
 export TRIMUI_MODEL=`strings /usr/trimui/bin/MainUI | grep ^Trimui`
 if [ "$TRIMUI_MODEL" = "Trimui Smart Pro S" ]; then
@@ -100,7 +74,7 @@ echo 0 > /sys/class/led_anim/max_scale
 # start gpio input daemon
 trimui_inputd &
 
-sh "$SYSTEM_PATH/bin/governor.sh" "auto"
+set_governor auto
 
 echo performance > /sys/devices/platform/soc@3000000/1800000.gpu/devfreq/1800000.gpu/governor
 
@@ -129,17 +103,15 @@ batmon.elf & # &> $SDCARD_PATH/batmon.txt &
 rm -f $USERDATA_PATH/.asoundrc
 audiomon.elf & #&> $SDCARD_PATH/audiomon.txt &
 
-# wifi handling
-wifion=$(nextval.elf wifi | sed -n 's/.*"wifi": \([0-9]*\).*/\1/p')
-if [ "$wifion" -eq 1 ]; then
-	$SYSTEM_PATH/etc/wifi/wifi_init.sh start > /dev/null 2>&1 &
+read_radio_settings
+
+if [ "$WIFI_ACTION" = start ]; then
+	"$SYSTEM_PATH/etc/wifi/wifi_init.sh" start > /dev/null 2>&1 &
 fi
 echo after wifi `cat /proc/uptime` >> /tmp/nextui_boottime
 
-# BT handling
-bluetoothon=$(nextval.elf bluetooth | sed -n 's/.*"bluetooth": \([0-9]*\).*/\1/p')
-if [ "$bluetoothon" -eq 1 ]; then
-	$SYSTEM_PATH/etc/bluetooth/bt_init.sh start > /dev/null 2>&1 &
+if [ "$BLUETOOTH_ACTION" = start ]; then
+	"$SYSTEM_PATH/etc/bluetooth/bt_init.sh" start > /dev/null 2>&1 &
 fi
 echo after bluetooth `cat /proc/uptime` >> /tmp/nextui_boottime
 
@@ -152,61 +124,4 @@ if [ -f "$AUTO_PATH" ]; then
 	echo after auto.sh `cat /proc/uptime` >> /tmp/nextui_boottime
 fi
 
-# Composable boot hooks (run after auto.sh for backward compatibility)
-"$SYSTEM_PATH/bin/run_hooks.sh" boot.d
-
-cd $(dirname "$0")
-
-#######################################
-# Hook system
-
-parse_hook_cmd() {
-	HOOK_CMD="$1"
-	HOOK_EMU_PATH=$(echo "$HOOK_CMD" | sed "s/^'\\([^']*\\)'.*/\\1/")
-	_remainder=$(echo "$HOOK_CMD" | sed "s/^'[^']*'//")
-	if echo "$_remainder" | grep -q "'"; then
-		HOOK_TYPE="rom"
-		HOOK_ROM_PATH=$(echo "$_remainder" | sed "s/.*'\\([^']*\\)'.*/\\1/")
-	else
-		HOOK_TYPE="pak"
-		HOOK_ROM_PATH=""
-	fi
-	[ -f /tmp/last.txt ] && HOOK_LAST=$(cat /tmp/last.txt) || HOOK_LAST=""
-	export HOOK_CMD HOOK_EMU_PATH HOOK_TYPE HOOK_ROM_PATH HOOK_LAST
-}
-
-#######################################
-
-# kill show2.elf if running
-killall -9 show2.elf > /dev/null 2>&1
-
-EXEC_PATH="/tmp/nextui_exec"
-NEXT_PATH="/tmp/next"
-touch "$EXEC_PATH"  && sync
-while [ -f $EXEC_PATH ]; do
-	nextui.elf &> $LOGS_PATH/nextui.txt	
-	# default launched paks to performance, they can change it themselves after launch if they want
-	sh "$SYSTEM_PATH/bin/governor.sh" "performance"
-
-	if [ -f $NEXT_PATH ]; then
-		CMD=`cat $NEXT_PATH`
-		parse_hook_cmd "$CMD"
-		"$SYSTEM_PATH/bin/run_hooks.sh" pre-launch.d
-		eval $CMD
-		"$SYSTEM_PATH/bin/run_hooks.sh" post-launch.d
-		rm -f $NEXT_PATH
-		# reset to performance when exiting, UI will reset to auto if needed
-		sh "$SYSTEM_PATH/bin/governor.sh" "performance"
-	fi
-
-	if [ -f "/tmp/poweroff" ]; then
-		poweroff
-		exit 0
-	fi
-	if [ -f "/tmp/reboot" ]; then
-		reboot
-		exit 0
-	fi
-done
-
-poweroff # just in case
+run_nextui

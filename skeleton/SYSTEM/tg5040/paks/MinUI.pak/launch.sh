@@ -13,39 +13,13 @@
 
 export PLATFORM="tg5040"
 export SDCARD_PATH="/mnt/SDCARD"
-export BIOS_PATH="$SDCARD_PATH/Bios"
-export ROMS_PATH="$SDCARD_PATH/Roms"
-export SAVES_PATH="$SDCARD_PATH/Saves"
-export CHEATS_PATH="$SDCARD_PATH/Cheats"
-export SYSTEM_PATH="$SDCARD_PATH/.system/$PLATFORM"
-export CORES_PATH="$SYSTEM_PATH/cores"
-export USERDATA_PATH="$SDCARD_PATH/.userdata/$PLATFORM"
-export SHARED_USERDATA_PATH="$SDCARD_PATH/.userdata/shared"
-export LOGS_PATH="$USERDATA_PATH/logs"
-export HOOKS_PATH="$USERDATA_PATH/.hooks"
-export HOME="$USERDATA_PATH"
+. "$SDCARD_PATH/.system/common/launch.sh"
 
 #######################################
 
-if [ -f "/tmp/poweroff" ]; then
-	poweroff_next
-	exit 0
-fi
-if [ -f "/tmp/reboot" ]; then
-	reboot_next
-	exit 0
-fi
-
-#######################################
-
-mkdir -p "$BIOS_PATH"
-mkdir -p "$ROMS_PATH"
-mkdir -p "$SAVES_PATH"
-mkdir -p "$CHEATS_PATH"
-mkdir -p "$USERDATA_PATH"
-mkdir -p "$LOGS_PATH"
-mkdir -p "$HOOKS_PATH"
-mkdir -p "$SHARED_USERDATA_PATH/.minui"
+device_poweroff() { poweroff_next; }
+device_reboot() { reboot_next; }
+prepare_launch
 
 export TRIMUI_MODEL=`strings /usr/trimui/bin/MainUI | grep ^Trimui`
 if [ "$TRIMUI_MODEL" = "Trimui Brick" ]; then
@@ -111,7 +85,7 @@ fi
 # start stock gpio input daemon
 trimui_inputd &
 
-sh "$SYSTEM_PATH/bin/governor.sh" "auto"
+set_governor auto
 
 keymon.elf & # &> $SDCARD_PATH/keymon.txt &
 batmon.elf & # &> $SDCARD_PATH/batmon.txt &
@@ -120,26 +94,14 @@ batmon.elf & # &> $SDCARD_PATH/batmon.txt &
 rm -f $USERDATA_PATH/.asoundrc
 audiomon.elf & # &> $SDCARD_PATH/audiomon.txt &
 
-# BT handling
-# on by default, disable based on systemval setting
-bluetoothon=$(nextval.elf bluetooth | sed -n 's/.*"bluetooth": \([0-9]*\).*/\1/p')
-# somehow trimui deploys aic?
-cp -f $SYSTEM_PATH/etc/bluetooth/bt_init.sh /etc/bluetooth/bt_init.sh
-if [ "$bluetoothon" -eq 0 ]; then
-	/etc/bluetooth/bt_init.sh stop > /dev/null 2>&1 &
-else
-	/etc/bluetooth/bt_init.sh start > /dev/null 2>&1 &
-fi
+read_radio_settings
 
-# wifi handling
-# on by default, disable based on systemval setting
-wifion=$(nextval.elf wifi | sed -n 's/.*"wifi": \([0-9]*\).*/\1/p')
-cp -f $SYSTEM_PATH/etc/wifi/wifi_init.sh /etc/wifi/wifi_init.sh
-if [ "$wifion" -eq 0 ]; then
-	/etc/wifi/wifi_init.sh stop > /dev/null 2>&1 &
-else 
-	/etc/wifi/wifi_init.sh start > /dev/null 2>&1 &
-fi
+# Stock suspend/resume also uses the copies in /etc.
+for script in /etc/bluetooth/bt_init.sh /etc/wifi/wifi_init.sh; do
+	cmp -s "$SYSTEM_PATH$script" "$script" || cp -f "$SYSTEM_PATH$script" "$script"
+done
+/etc/bluetooth/bt_init.sh "$BLUETOOTH_ACTION" > /dev/null 2>&1 &
+/etc/wifi/wifi_init.sh "$WIFI_ACTION" > /dev/null 2>&1 &
 
 #######################################
 
@@ -148,61 +110,4 @@ if [ -f "$AUTO_PATH" ]; then
 	"$AUTO_PATH"
 fi
 
-# Composable boot hooks (run after auto.sh for backward compatibility)
-"$SYSTEM_PATH/bin/run_hooks.sh" boot.d
-
-cd $(dirname "$0")
-
-#######################################
-# Hook system
-
-parse_hook_cmd() {
-	HOOK_CMD="$1"
-	HOOK_EMU_PATH=$(echo "$HOOK_CMD" | sed "s/^'\\([^']*\\)'.*/\\1/")
-	_remainder=$(echo "$HOOK_CMD" | sed "s/^'[^']*'//")
-	if echo "$_remainder" | grep -q "'"; then
-		HOOK_TYPE="rom"
-		HOOK_ROM_PATH=$(echo "$_remainder" | sed "s/.*'\\([^']*\\)'.*/\\1/")
-	else
-		HOOK_TYPE="pak"
-		HOOK_ROM_PATH=""
-	fi
-	[ -f /tmp/last.txt ] && HOOK_LAST=$(cat /tmp/last.txt) || HOOK_LAST=""
-	export HOOK_CMD HOOK_EMU_PATH HOOK_TYPE HOOK_ROM_PATH HOOK_LAST
-}
-
-#######################################
-
-# kill show2.elf if running
-killall -9 show2.elf > /dev/null 2>&1
-
-EXEC_PATH="/tmp/nextui_exec"
-NEXT_PATH="/tmp/next"
-touch "$EXEC_PATH"  && sync
-while [ -f $EXEC_PATH ]; do
-	nextui.elf &> $LOGS_PATH/nextui.txt
-	# default launched paks to performance, they can change it themselves after launch if they want
-	sh "$SYSTEM_PATH/bin/governor.sh" "performance"
-	
-	if [ -f $NEXT_PATH ]; then
-		CMD=`cat $NEXT_PATH`
-		parse_hook_cmd "$CMD"
-		"$SYSTEM_PATH/bin/run_hooks.sh" pre-launch.d
-		eval $CMD
-		"$SYSTEM_PATH/bin/run_hooks.sh" post-launch.d
-		rm -f $NEXT_PATH
-		# reset to performance when exiting, UI will reset to auto if needed
-		sh "$SYSTEM_PATH/bin/governor.sh" "performance"
-	fi
-
-	if [ -f "/tmp/poweroff" ]; then
-		poweroff_next
-		exit 0
-	fi
-	if [ -f "/tmp/reboot" ]; then
-		reboot_next
-		exit 0
-	fi
-done
-
-poweroff_next # just in case
+run_nextui

@@ -10,6 +10,8 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <stdint.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include "defines.h"
 #include "utils.h"
@@ -581,4 +583,24 @@ char* findFileInDir(const char *directory, const char *filename) {
 
     free(filename_copy);
     return full_path;
+}
+
+int mkdirs(const char *path) {
+    struct stat st;
+    if (!path || !path[0]) return -1;
+    if (stat(path, &st) == 0) return S_ISDIR(st.st_mode) ? 0 : -1;
+
+    char tmp[512];
+    int n = snprintf(tmp, sizeof(tmp), "%s", path);
+    if (n <= 0 || n >= (int)sizeof(tmp)) return -1;
+    while (n > 1 && tmp[n - 1] == '/') tmp[--n] = '\0';
+
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
+            *p = '/';
+        }
+    }
+    return (mkdir(tmp, 0755) != 0 && errno != EEXIST) ? -1 : 0;
 }

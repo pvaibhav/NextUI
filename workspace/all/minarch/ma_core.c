@@ -77,9 +77,8 @@ void Core_open(const char* core_path, const char* tag_name) {
 	sprintf((char*)core.cheats_dir, SDCARD_PATH "/Cheats/%s", core.tag);
 	sprintf((char*)core.overlays_dir, SDCARD_PATH "/Overlays/%s", core.tag);
 	
-	char cmd[512];
-	sprintf(cmd, "mkdir -p \"%s\"; mkdir -p \"%s\"", core.config_dir, core.states_dir);
-	system(cmd);
+	mkdirs(core.config_dir);
+	mkdirs(core.states_dir);
 
 	set_environment_callback(environment_callback);
 	set_video_refresh_callback(video_refresh_callback);

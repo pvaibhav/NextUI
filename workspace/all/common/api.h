@@ -564,6 +564,7 @@ void VIB_triplePulse(int strength, int duration_ms, int gap_ms);
 
 typedef void (*PWR_callback_t)();
 void PWR_init(void);
+void PWR_initWithOptions(int update_secs, int poll_network);
 void PWR_quit(void);
 
 int PWR_ignoreSettingInput(int btn, int show_setting);

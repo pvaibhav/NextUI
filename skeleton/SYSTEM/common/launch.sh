@@ -98,7 +98,6 @@ launch_next() {
 		( eval "launch_pak $HOOK_CMD" ) || true
 	fi
 	rm -f /tmp/next
-	# Undo any governor change the Pak made before returning to the menu.
 	set_governor auto
 }
 

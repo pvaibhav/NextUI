@@ -53,6 +53,18 @@ That's it! Feel free to experiement with cores from the stock firmware, other co
 
 Oh, if you're creating a pak for Anbernic's RG*XX line you'll need to change the last part of the last line from ` &> "$LOGS_PATH/$EMU_TAG.txt"` to ` > "$LOGS_PATH/$EMU_TAG.txt" 2>&1` because its default shell is whack.
 
+# CPU speed
+
+On TG5040, TG5050, and H700, paks inherit **Auto** from the menu. Minarch already requests **Performance** while loading a game.
+
+If your standalone emulator or tool needs **Performance**, run this command in `launch.sh` before starting the program.
+
+```sh
+sh "$SYSTEM_PATH/bin/governor.sh" performance
+```
+
+NextUI restores **Auto** after the pak and its post-launch hooks finish.
+
 # Option defaults and button bindings
 
 Copy your new pak and some roms to your SD card and launch a game. Press the MENU button and select Options. Configure the Frontend, Emulator, and Controls. NextUI standard practice is to only bind controls present on the physical controller of the original system (eg. no turbo buttons or core-specific features like palette or disk switching). Let the player dig into that if they want to, the same goes for Shortcuts. Finally select Save Changes > Save for Console. Then quit and pop your SD card back into your computer. 

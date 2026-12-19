@@ -87,8 +87,6 @@ launch_pak() {
 
 launch_next() {
 	local HOOK_CMD=
-	# Paks start in Performance and can pick their own governor.
-	set_governor performance
 	[ -f /tmp/next ] || return 0
 	# queueNext writes quoted paths without a trailing newline. Only a
 	# newline in the input requires reading beyond the first line.
@@ -100,8 +98,7 @@ launch_next() {
 		( eval "launch_pak $HOOK_CMD" ) || true
 	fi
 	rm -f /tmp/next
-	# NextUI switches back to Auto once the menu has started.
-	set_governor performance
+	set_governor auto
 }
 
 log_launch() {

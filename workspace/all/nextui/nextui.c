@@ -580,7 +580,6 @@ static int hasM3u(char* rom_path, char* m3u_path) { // NOTE: rom_path not dir_pa
 static int hasRecents(void) {
 	LOG_info("hasRecents %s\n", RECENT_PATH);
 	int has = 0;
-	int changed = 0;
 	RecentArray_free(recents);
 	recents = Array_new();
 
@@ -593,7 +592,6 @@ static int hasRecents(void) {
 			Recent* recent = Recent_new(disc_path, NULL);
 			if (recent->available) has += 1;
 			Array_push(recents, recent);
-			changed = 1;
 
 			char parent_path[256];
 			strcpy(parent_path, disc_path);
@@ -642,10 +640,7 @@ static int hasRecents(void) {
 								break;
 							}
 						}
-						if (found) {
-							changed = 1;
-							continue;
-						}
+						if (found) continue;
 
 						Array_push(parent_paths, strdup(parent_path));
 					}
@@ -655,18 +650,13 @@ static int hasRecents(void) {
 					Recent* recent = Recent_new(path, alias);
 					if (recent->available) has += 1;
 					Array_push(recents, recent);
-				} else {
-					changed = 1;
 				}
-			} else {
-				changed = 1;
 			}
 		}
 		fclose(file);
 	}
 
-	if (changed)
-		saveRecents();
+	saveRecents();
 
 	StringArray_free(parent_paths);
 	return has>0;

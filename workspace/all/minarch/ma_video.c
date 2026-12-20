@@ -725,16 +725,16 @@ static void drawDebugHud(const void* data, unsigned width, unsigned height, size
 		sprintf(debug_text, "%.1f/%.1f A:%.1f M:%.1f D:%d", perf.fps, perf.req_fps, perf.avg_frame_ms, perf.max_frame_ms, perf.frame_drops);
 		blitBitmapText(debug_text,x,-y,(uint32_t*)data,pitch / 4, width,height);
 		
-		// CPU stats
-		PLAT_getCPUSpeed();
-		PLAT_getCPUTemp();
-		sprintf(debug_text, "%.0f%%/%ihz/%ic", perf.cpu_usage, perf.cpu_speed, perf.cpu_temp);
-		blitBitmapText(debug_text,x,-y - 14,(uint32_t*)data,pitch / 4, width,height);
-		
-		static uint32_t last_gpu_sample;
+		// CPU & GPU stats (throttled to 500 ms to avoid per-frame sysfs reads)
+		static uint32_t last_hw_sample;
+		static char cpu_text[64];
 		static char gpu_text[64];
-		if (now - last_gpu_sample >= 500) {
-			last_gpu_sample = now;
+		if (now - last_hw_sample >= 500) {
+			last_hw_sample = now;
+			PLAT_getCPUSpeed();
+			PLAT_getCPUTemp();
+			snprintf(cpu_text, sizeof(cpu_text), "%.0f%%/%ihz/%ic", perf.cpu_usage, perf.cpu_speed, perf.cpu_temp);
+
 			PLAT_getGPUStats();
 			PLAT_getGPUTemp();
 
@@ -744,6 +744,7 @@ static void drawDebugHud(const void* data, unsigned width, unsigned height, size
 			if (perf.gpu_speed > 0) snprintf(speed, sizeof(speed), "%iMHz", perf.gpu_speed);
 			snprintf(gpu_text, sizeof(gpu_text), "%s/%s/%ic", usage, speed, perf.gpu_temp);
 		}
+		blitBitmapText(cpu_text,x,-y - 14,(uint32_t*)data,pitch / 4, width,height);
 		blitBitmapText(gpu_text,x,-y - 28,(uint32_t*)data,pitch / 4, width,height);
 
 		if(currentshaderpass>0) {

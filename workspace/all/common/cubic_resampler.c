@@ -10,7 +10,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 
-#define CUBIC_STACK_FRAMES 256
+#define CUBIC_STACK_FRAMES 1024
 
 // Catmull-Rom resampler. pos is 32.32 fixed point so that splitting the
 // input into chunks yields exactly the same output as one long call.
@@ -79,7 +79,8 @@ static inline int16_t cubic_sample(int16_t y0, int16_t y1, int16_t y2, int16_t y
 }
 
 ResampledFrames cubic_resampler_process(const SND_Frame *input_frames, int input_frame_count,
-										int input_sample_rate, int output_sample_rate, double final_ratio)
+										int input_sample_rate, int output_sample_rate, double final_ratio,
+										SND_Frame *output_frames, int max_output_frames)
 {
 	if (cubic.rate_in != input_sample_rate || cubic.rate_out != output_sample_rate)
 	{
@@ -108,14 +109,8 @@ ResampledFrames cubic_resampler_process(const SND_Frame *input_frames, int input
 	uint64_t step = (uint64_t)((double)(1ULL << 32) / final_ratio + 0.5);
 	uint64_t end = (uint64_t)(input_frame_count + 1) << 32;
 	int output_frame_count = cubic.pos < end ? (int)((end - cubic.pos + step - 1) / step) : 0;
-
-	SND_Frame *output_frames = (SND_Frame *)malloc((output_frame_count ? output_frame_count : 1) * sizeof(SND_Frame));
-	if (!output_frames)
-	{
-		free(filtered_heap);
-		fprintf(stderr, "Error allocating output frames\n");
-		exit(1);
-	}
+	if (output_frame_count > max_output_frames)
+		output_frame_count = max_output_frames;
 
 	for (int i = 0; i < output_frame_count; i++)
 	{

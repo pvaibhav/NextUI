@@ -656,13 +656,36 @@ static void screen_flip(SDL_Surface* screen) {
 	}
 }
 
+static uint32_t *fade_buf = NULL;
+static size_t fade_buf_pixels = 0;
+
+static void freeFadeBuf(void) {
+    free(fade_buf);
+    fade_buf = NULL;
+    fade_buf_pixels = 0;
+}
+
 // couple of animation functions for pixel data keeping them all cause wanna use them later
 void applyFadeIn(uint32_t **data, size_t pitch, unsigned width, unsigned height, int *frame_counter, int max_frames) {
-    size_t pixels_per_row = pitch / sizeof(uint32_t);
-    static uint32_t temp_buffer[1920 * 1080];
-
     if (*frame_counter >= max_frames) {
         return;
+    }
+
+    size_t pixels_per_row = pitch / sizeof(uint32_t);
+    if (!width || !height || pixels_per_row < width || height > SIZE_MAX / sizeof(uint32_t) / pixels_per_row) {
+        *frame_counter = max_frames;
+        return;
+    }
+
+    size_t needed = (size_t)height * pixels_per_row;
+    if (needed > fade_buf_pixels) {
+        uint32_t *buf = realloc(fade_buf, needed * sizeof(uint32_t));
+        if (!buf) {
+            *frame_counter = max_frames;
+            return;
+        }
+        fade_buf = buf;
+        fade_buf_pixels = needed;
     }
 
     float progress = (float)(*frame_counter) / (float)max_frames;
@@ -686,12 +709,12 @@ void applyFadeIn(uint32_t **data, size_t pitch, unsigned width, unsigned height,
             b = (uint8_t)(b * fade_alpha);
             a = (uint8_t)(a * fade_alpha);
 
-			temp_buffer[idx] = ((uint32_t)r) | ((uint32_t)g << 8) | ((uint32_t)b << 16) | ((uint32_t)a << 24);
+			fade_buf[idx] = ((uint32_t)r) | ((uint32_t)g << 8) | ((uint32_t)b << 16) | ((uint32_t)a << 24);
         }
     }
 
     (*frame_counter)++;
-    *data = temp_buffer;
+    *data = fade_buf;
 }
 
 static void drawDebugHud(const void* data, unsigned width, unsigned height, size_t pitch, enum retro_pixel_format fmt)
@@ -790,7 +813,10 @@ static void video_refresh_callback_main(const void *data, unsigned width, unsign
 	
 	if(fadein_frame<=FADEIN_FRAMES) {
 		if (fadein_frame<FADEIN_FRAMES) applyFadeIn((uint32_t **) &data, pitch, width, height, &fadein_frame, FADEIN_FRAMES);
-		else fadein_frame++;
+		else {
+			fadein_frame++;
+			freeFadeBuf();
+		}
 		// includes the first unfaded frame: it has to replace the last faded upload even when it is a duplicate
 		renderer.src_dirty = 1;
 	}
@@ -1008,6 +1034,7 @@ void video_refresh_callback(const void* data, unsigned width, unsigned height, s
 
 void Video_cleanup(void) {
 	renderer.src = NULL;
+	freeFadeBuf();
 	if (rgbaData) {
 		free(rgbaData);
 		rgbaData = NULL;

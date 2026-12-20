@@ -594,9 +594,21 @@ void init_shader_program(ShaderProgram * shader, const char * path, const char *
 
 }
 
+static int gl_fast_rgb565_upload = 1;
+
+int PLAT_supportsFastRGB565Upload(void) {
+	return gl_fast_rgb565_upload;
+}
+
 void PLAT_initShaders() {
 	SDL_GL_MakeCurrent(vid.window, vid.gl_context);
 	glViewport(0, 0, device_width, device_height);
+
+	// PowerVR GE8300 (tg5040) runs a slow CPU unpack/twiddle path on GL_RGB +
+	// GL_UNSIGNED_SHORT_5_6_5 (~1.55 ms @ 1800 MHz vs ~0.56 ms for GL_RGBA),
+	// whereas Mali-G31 (h700) uploads native RGB565 ~2x faster than RGBA.
+	const char *gl_renderer = (const char *)glGetString(GL_RENDERER);
+	gl_fast_rgb565_upload = !(gl_renderer && strstr(gl_renderer, "PowerVR"));
 
 	// Init user shaders
 	for (int i = 0; i < MAXSHADERS; i++) {

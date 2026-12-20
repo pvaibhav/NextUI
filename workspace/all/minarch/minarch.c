@@ -238,15 +238,9 @@ int main(int argc , char* argv[]) {
 
 	PWR_disableAutosleep();
 
-	// force a vsync immediately before loop
-	// for better frame pacing?
-	GFX_clearAll();
+	// Clear SDL menu layers and surface without presenting; the first GL swap clears FBO 0 directly.
 	GFX_clearLayers(0);
 	GFX_clear(screen);
-
-	// need to draw real black background first otherwise u get weird pixels sometimes
-
-	GFX_flip(screen);
 
 	Special_init(); // after config
 

@@ -760,6 +760,7 @@ static void drawDebugHud(const void* data, unsigned width, unsigned height, size
 
 static int fadein_frame = 0;
 #define FADEIN_FRAMES 8
+static int has_rendered_frame = 0;
 
 static void video_refresh_callback_main(const void *data, unsigned width, unsigned height, size_t pitch, size_t pitch_565) {
 	// return;
@@ -776,11 +777,15 @@ static void video_refresh_callback_main(const void *data, unsigned width, unsign
 		// Clearing the old layout also presents through SDL before this frame is published.
 		renderer.src = NULL;
 		selectScaler(width, height, pitch);
-		GFX_clearAll();
-		if (!shader_reset_suppressed) {
-			GFX_resetShaders();
+		if (has_rendered_frame) {
+			GFX_clearAll();
+			if (!shader_reset_suppressed) {
+				GFX_resetShaders();
+			} else {
+				shader_reset_suppressed = 0; // consume suppression after one use
+			}
 		} else {
-			shader_reset_suppressed = 0; // consume suppression after one use
+			shader_reset_suppressed = 0;
 		}
 	}
 	
@@ -800,6 +805,7 @@ static void video_refresh_callback_main(const void *data, unsigned width, unsign
 	GFX_blitRenderer(&renderer);
 
 	screen_flip(screen);
+	has_rendered_frame = 1;
 	last_flip_time = SDL_GetTicks();
 }
 
@@ -1007,6 +1013,7 @@ void video_refresh_callback(const void* data, unsigned width, unsigned height, s
 
 void Video_cleanup(void) {
 	renderer.src = NULL;
+	has_rendered_frame = 0;
 	if (rgbaData) {
 		free(rgbaData);
 		rgbaData = NULL;

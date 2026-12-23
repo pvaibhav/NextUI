@@ -617,9 +617,53 @@ void init_shader_program(ShaderProgram * shader, const char * path, const char *
 
 }
 
+#ifndef GL_TEXTURE_SWIZZLE_R
+#define GL_TEXTURE_SWIZZLE_R 0x8E42
+#define GL_TEXTURE_SWIZZLE_G 0x8E43
+#define GL_TEXTURE_SWIZZLE_B 0x8E44
+#define GL_TEXTURE_SWIZZLE_A 0x8E45
+#endif
+#ifndef GL_RED
+#define GL_RED 0x1903
+#define GL_GREEN 0x1904
+#define GL_BLUE 0x1905
+#endif
+
+static int gl_fast_rgb565_upload = 1;
+static int gl_supports_xrgb_swizzle = 0;
+
+int PLAT_supportsFastRGB565Upload(void) {
+	return gl_fast_rgb565_upload;
+}
+
+int PLAT_supportsXRGBSwizzle(void) {
+	return gl_supports_xrgb_swizzle;
+}
+
 void PLAT_initShaders() {
 	SDL_GL_MakeCurrent(vid.window, vid.gl_context);
 	glViewport(0, 0, device_width, device_height);
+
+	// PowerVR GE8300 (tg5040) runs a slow CPU unpack/twiddle path on GL_RGB +
+	// GL_UNSIGNED_SHORT_5_6_5 (~1.55 ms @ 1800 MHz vs ~0.56 ms for GL_RGBA),
+	// whereas Mali-G31 (h700) uploads native RGB565 ~2x faster than RGBA.
+	const char *gl_renderer = (const char *)glGetString(GL_RENDERER);
+	gl_fast_rgb565_upload = !(gl_renderer && strstr(gl_renderer, "PowerVR"));
+
+	// Probe GLES 3.0 / GL 3.3 texture swizzle support for zero-copy XRGB8888 uploads.
+	{
+		GLuint probe_tex = 0;
+		glGenTextures(1, &probe_tex);
+		glBindTexture(GL_TEXTURE_2D, probe_tex);
+		while (glGetError() != GL_NO_ERROR) {}
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_BLUE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, GL_GREEN);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_RED);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ONE);
+		gl_supports_xrgb_swizzle = (glGetError() == GL_NO_ERROR);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glDeleteTextures(1, &probe_tex);
+	}
 
 	// Init user shaders
 	for (int i = 0; i < MAXSHADERS; i++) {
@@ -2203,7 +2247,7 @@ void PLAT_GL_Swap() {
 	static int overlayload = 0;
 
 	static GLuint src_textures[2] = {0, 0};
-	static struct { int w, h; GLenum format; } storage[2];
+	static struct { int w, h; GLenum format; int swizzle_state; } storage[2];
 	static int last_w = 0, last_h = 0;
 
 	if (shaderResetRequested) {
@@ -2327,6 +2371,8 @@ void PLAT_GL_Swap() {
     glBindTexture(GL_TEXTURE_2D, orig_texture);
     if (vid.blit->src) {
         const int pitch565 = vid.blit->src_565_p;
+        const int is_xrgb = !pitch565 && vid.blit->src_xrgb;
+        const int want_swizzle = is_xrgb ? 2 : 1;
         const GLenum format = pitch565 ? GL_RGB : GL_RGBA;
         const GLenum type = pitch565 ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE;
         if (pitch565) {
@@ -2355,6 +2401,13 @@ void PLAT_GL_Swap() {
                 storage[slot].format = format;
             } else {
                 glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, format, type, vid.blit->src);
+            }
+            if (gl_supports_xrgb_swizzle && storage[slot].swizzle_state != want_swizzle) {
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, is_xrgb ? GL_BLUE : GL_RED);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, GL_GREEN);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, is_xrgb ? GL_RED : GL_BLUE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, is_xrgb ? GL_ONE : GL_ALPHA);
+                storage[slot].swizzle_state = want_swizzle;
             }
             orig_texture = src_textures[slot];
             orig_w = origtex_w = w;

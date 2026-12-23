@@ -784,13 +784,12 @@ static void drawDebugHud(const void* data, unsigned width, unsigned height, size
 
 static int fadein_frame = 0;
 #define FADEIN_FRAMES 8
+static uint32_t last_flip_time = 0;
 
-static void video_refresh_callback_main(const void *data, unsigned width, unsigned height, size_t pitch, size_t pitch_565) {
+static void video_refresh_callback_main(const void *data, unsigned width, unsigned height, size_t pitch, size_t pitch_565, int src_xrgb) {
 	// return;
 
 	Special_render();
-	
-	static uint32_t last_flip_time = 0;
 	
 	if (fast_forward && SDL_GetTicks() - last_flip_time < 16) return;
 
@@ -809,11 +808,11 @@ static void video_refresh_callback_main(const void *data, unsigned width, unsign
 	}
 	
 	// debug
-	if (show_debug) drawDebugHud(data, width, height, pitch, fmt);
+	if (show_debug && data) drawDebugHud(data, width, height, pitch, fmt);
 	
 	if(fadein_frame<=FADEIN_FRAMES) {
-		if (fadein_frame<FADEIN_FRAMES) applyFadeIn((uint32_t **) &data, pitch, width, height, &fadein_frame, FADEIN_FRAMES);
-		else {
+		if (data && fadein_frame<FADEIN_FRAMES) applyFadeIn((uint32_t **) &data, pitch, width, height, &fadein_frame, FADEIN_FRAMES);
+		else if (fadein_frame>=FADEIN_FRAMES) {
 			fadein_frame++;
 			freeFadeBuf();
 		}
@@ -823,10 +822,16 @@ static void video_refresh_callback_main(const void *data, unsigned width, unsign
 
 	renderer.src = (void*)data;
 	renderer.src_565_p = pitch_565;
+	renderer.src_xrgb = src_xrgb;
 	renderer.dst = screen->pixels;
 	GFX_blitRenderer(&renderer);
 
 	screen_flip(screen);
+	if (src_xrgb) {
+		// Core owns the XRGB8888 buffer only until video_refresh_callback returns.
+		renderer.src = NULL;
+		renderer.src_xrgb = 0;
+	}
 	last_flip_time = SDL_GetTicks();
 }
 
@@ -834,6 +839,7 @@ static unsigned frame_width, frame_height;
 static Uint32* rgbaData = NULL;
 static size_t rgbaDataSize = 0;
 static int retained_565;
+static int retained_xrgb;
 
 // ARM NEON SIMD optimization for pixel format conversion
 #if defined(__ARM_NEON) || defined(__aarch64__)
@@ -998,28 +1004,41 @@ void video_refresh_callback(const void* data, unsigned width, unsigned height, s
 	// duplicate can be re-uploaded after a context reset or converted when a CPU effect is enabled.
 	uint16_t *packed = (uint16_t *)(rgbaData + pixels);
 	const size_t packed_pitch = width * sizeof(*packed);
-	int can_upload_565 = !show_debug &&
+	int can_upload_565 = !show_debug && GFX_supportsFastRGB565Upload() &&
 		screen_scaling != SCALE_CROPPED && fadein_frame >= FADEIN_FRAMES;
+	int will_present = !fast_forward || SDL_GetTicks() - last_flip_time >= 16;
+	int can_swizzle_xrgb = !show_debug && !ambient_mode && GFX_supportsXRGBSwizzle() &&
+		screen_scaling != SCALE_CROPPED && fadein_frame >= FADEIN_FRAMES && will_present;
+	int direct_xrgb = 0;
 	if (data) {
 		frame_width = width;
 		frame_height = height;
 		retained_565 = fmt == RETRO_PIXEL_FORMAT_RGB565 && can_upload_565;
+		direct_xrgb = fmt == RETRO_PIXEL_FORMAT_XRGB8888 && can_swizzle_xrgb &&
+			pitch == width * sizeof(Uint32);
+		retained_xrgb = direct_xrgb;
 		if (retained_565) {
 			if (pitch == packed_pitch) memcpy(packed, data, pixels * sizeof(*packed));
 			else for (unsigned y = 0; y < height; y++)
 				memcpy(packed + (size_t)y * width, (const uint8_t *)data + y * pitch, packed_pitch);
+		} else if (direct_xrgb) {
+			// Tightly packed XRGB8888 is uploaded directly via GL_TEXTURE_SWIZZLE_* in PLAT_GL_Swap.
 		} else if (fmt == RETRO_PIXEL_FORMAT_XRGB8888) {
 			convert_xrgb8888_to_rgba(data, rgbaData, width, height, pitch);
 		} else {
 			convert_rgb565_to_rgba(data, rgbaData, width, height, pitch);
 		}
 		renderer.src_dirty = 1;
+	} else if (retained_xrgb) {
+		// Previous frame lives only in the GL source texture; keep data NULL so PLAT_GL_Swap reuses it.
 	} else if (retained_565 && !can_upload_565) {
 		convert_rgb565_to_rgba(packed, rgbaData, width, height, packed_pitch);
 		retained_565 = 0;
 		renderer.src_dirty = 1;
 	}
-	data = retained_565 ? (const void *)packed : (const void *)rgbaData;
+	if (!direct_xrgb && !retained_xrgb) {
+		data = retained_565 ? (const void *)packed : (const void *)rgbaData;
+	}
 	pitch = width * sizeof(Uint32);
 
 	// Set ambient lighting color (if enabled)
@@ -1029,11 +1048,19 @@ void video_refresh_callback(const void* data, unsigned width, unsigned height, s
 
 
 	// Render the frame
-	video_refresh_callback_main(data, width, height, pitch, retained_565 ? packed_pitch : 0);
+	video_refresh_callback_main(data, width, height, pitch, retained_565 ? packed_pitch : 0, direct_xrgb);
+	if (direct_xrgb && renderer.src_dirty) {
+		// GL texture allocation failed; keep a CPU copy so duplicate frames can retry.
+		convert_xrgb8888_to_rgba(data, rgbaData, width, height, pitch);
+		retained_xrgb = 0;
+	}
 }
 
 void Video_cleanup(void) {
 	renderer.src = NULL;
+	renderer.src_xrgb = 0;
+	retained_565 = 0;
+	retained_xrgb = 0;
 	freeFadeBuf();
 	if (rgbaData) {
 		free(rgbaData);

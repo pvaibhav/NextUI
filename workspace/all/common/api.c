@@ -2893,7 +2893,7 @@ SDL_Color GFX_mapColor(uint32_t c)
 // better
 
 #define MAX_SAMPLE_RATE 48000
-#define BATCH_SIZE 100
+#define RESAMPLE_MAX_BATCH 2048
 #ifndef SAMPLES
 #define SAMPLES 512 // default
 #endif
@@ -2959,6 +2959,25 @@ static void SND_resizeBuffer(void)
 }
 static int soundQuality = SND_QUALITY_CUBIC;
 static int resetSrcState = 0;
+static SND_Frame *resample_out_buf = NULL;
+static int resample_out_cap = 0;
+static float *src_in_buf = NULL;
+static int src_in_cap = 0;
+static float *src_out_buf = NULL;
+static int src_out_cap = 0;
+
+static void freeResampleScratch(void)
+{
+	free(resample_out_buf);
+	resample_out_buf = NULL;
+	resample_out_cap = 0;
+	free(src_in_buf);
+	src_in_buf = NULL;
+	src_in_cap = 0;
+	free(src_out_buf);
+	src_out_buf = NULL;
+	src_out_cap = 0;
+}
 
 void SND_setQuality(int quality)
 {
@@ -2968,7 +2987,7 @@ void SND_setQuality(int quality)
 }
 static ResampledFrames resample_audio(const SND_Frame *input_frames,
 							   int input_frame_count, int input_sample_rate,
-							   int output_sample_rate, double ratio)
+							   int output_sample_rate, double ratio, int max_output_frames)
 {
 
 	int error;
@@ -2986,8 +3005,20 @@ static ResampledFrames resample_audio(const SND_Frame *input_frames,
 		cubic_resampler_reset();
 	}
 
+	if (max_output_frames > resample_out_cap)
+	{
+		SND_Frame *buf = (SND_Frame *)realloc(resample_out_buf, (size_t)max_output_frames * sizeof(SND_Frame));
+		if (!buf)
+		{
+			fprintf(stderr, "Error allocating output frames\n");
+			exit(1);
+		}
+		resample_out_buf = buf;
+		resample_out_cap = max_output_frames;
+	}
+
 	if (soundQuality == SND_QUALITY_CUBIC)
-		return cubic_resampler_process(input_frames, input_frame_count, input_sample_rate, output_sample_rate, final_ratio);
+		return cubic_resampler_process(input_frames, input_frame_count, input_sample_rate, output_sample_rate, final_ratio, resample_out_buf, max_output_frames);
 
 	if (!src_state)
 	{
@@ -3011,28 +3042,38 @@ static ResampledFrames resample_audio(const SND_Frame *input_frames,
 		previous_ratio = final_ratio;
 	}
 
-	int max_output_frames = (int)(input_frame_count * final_ratio + 1);
-
-	float *input_buffer = (float *)malloc(input_frame_count * 2 * sizeof(float));
-	float *output_buffer = (float *)malloc(max_output_frames * 2 * sizeof(float));
-	if (!input_buffer || !output_buffer)
+	if (input_frame_count > src_in_cap)
 	{
-		fprintf(stderr, "Error allocating buffers\n");
-		free(input_buffer);
-		free(output_buffer);
-		src_delete(src_state);
-		exit(1);
+		float *buf = (float *)realloc(src_in_buf, (size_t)input_frame_count * 2 * sizeof(float));
+		if (!buf)
+		{
+			fprintf(stderr, "Error allocating input buffer\n");
+			exit(1);
+		}
+		src_in_buf = buf;
+		src_in_cap = input_frame_count;
+	}
+	if (max_output_frames > src_out_cap)
+	{
+		float *buf = (float *)realloc(src_out_buf, (size_t)max_output_frames * 2 * sizeof(float));
+		if (!buf)
+		{
+			fprintf(stderr, "Error allocating output buffer\n");
+			exit(1);
+		}
+		src_out_buf = buf;
+		src_out_cap = max_output_frames;
 	}
 
 	for (int i = 0; i < input_frame_count; i++)
 	{
-		input_buffer[2 * i] = input_frames[i].left / 32768.0f;
-		input_buffer[2 * i + 1] = input_frames[i].right / 32768.0f;
+		src_in_buf[2 * i] = input_frames[i].left / 32768.0f;
+		src_in_buf[2 * i + 1] = input_frames[i].right / 32768.0f;
 	}
 
 	SRC_DATA src_data = {
-		.data_in = input_buffer,
-		.data_out = output_buffer,
+		.data_in = src_in_buf,
+		.data_out = src_out_buf,
 		.input_frames = input_frame_count,
 		.output_frames = max_output_frames,
 		.src_ratio = final_ratio,
@@ -3042,39 +3083,24 @@ static ResampledFrames resample_audio(const SND_Frame *input_frames,
 	{
 		fprintf(stderr, "Error resampling: %s\n",
 				src_strerror(src_error(src_state)));
-		free(input_buffer);
-		free(output_buffer);
 		exit(1);
 	}
 
 	int output_frame_count = src_data.output_frames_gen;
-
-	SND_Frame *output_frames = (SND_Frame *)malloc((output_frame_count ? output_frame_count : 1) * sizeof(SND_Frame));
-	if (!output_frames)
-	{
-		fprintf(stderr, "Error allocating output frames\n");
-		free(input_buffer);
-		free(output_buffer);
-		exit(1);
-	}
-
 	for (int i = 0; i < output_frame_count; i++)
 	{
-		float left = output_buffer[2 * i];
-		float right = output_buffer[2 * i + 1];
+		float left = src_out_buf[2 * i];
+		float right = src_out_buf[2 * i + 1];
 
 		left = fmaxf(-1.0f, fminf(1.0f, left));
 		right = fmaxf(-1.0f, fminf(1.0f, right));
 
-		output_frames[i].left = (int16_t)(left * 32767.0f);
-		output_frames[i].right = (int16_t)(right * 32767.0f);
+		resample_out_buf[i].left = (int16_t)(left * 32767.0f);
+		resample_out_buf[i].right = (int16_t)(right * 32767.0f);
 	}
 
-	free(input_buffer);
-	free(output_buffer);
-
 	ResampledFrames resampled;
-	resampled.frames = output_frames;
+	resampled.frames = resample_out_buf;
 	resampled.frame_count = output_frame_count;
 	resampled.input_used = src_data.input_frames_used;
 
@@ -3119,7 +3145,7 @@ float calculateBufferAdjustment(float remaining_space, float targetbuffer_over, 
 	// lets say hovering around 2000 means 2000 samples queue, about 4 frames, so at 17ms(60fps) thats  68ms delay right?
 	// Should have payed attention when my math teacher was talking dammit
 	// Also I chose 3 for pow, but idk if that really the best nr, anyone good in maths looking at my code?
-	float adjustment = 0.001f + (0.01f - 0.001f) * pow(normalizedDistance, 3);
+	float adjustment = 0.001f + (0.01f - 0.001f) * (normalizedDistance * normalizedDistance * normalizedDistance);
 
 	if (remaining_space < midpoint)
 	{
@@ -3144,21 +3170,34 @@ static size_t mix_available(const SND_Frame *frames, size_t count, int free_slot
 	// The audio callback can only increase the space in this snapshot. Leave one ring slot empty.
 	int space = free_slots - 1;
 	double output_per_input = ratio * snd.sample_rate_out / snd.sample_rate_in;
+	if (space <= 2 || output_per_input <= 0.0) return 0;
+
 	size_t used = 0;
-	while (used < count && space > 1)
+	while (used < count && space > 2)
 	{
-		int amount = MIN(count - used, BATCH_SIZE);
-		if (amount * output_per_input + 1 > space)
-			amount = (int)((space - 1) / output_per_input);
-		if (!amount) break;
-		ResampledFrames chunk = resample_audio(frames + used, amount, snd.sample_rate_in, snd.sample_rate_out, ratio);
-		pthread_mutex_lock(&audio_mutex);
-		for (int i = 0; i < chunk.frame_count; i++) {
-			snd.buffer[snd.frame_in] = chunk.frames[i];
-			snd.frame_in = (snd.frame_in + 1) % snd.frame_count;
+		size_t amount = count - used;
+		if (amount > RESAMPLE_MAX_BATCH) amount = RESAMPLE_MAX_BATCH;
+		int max_in = (int)((space - 2) / output_per_input);
+		if (max_in <= 0) break;
+		if (amount > (size_t)max_in) amount = (size_t)max_in;
+
+		int out_cap = (int)(amount * output_per_input) + 4;
+		if (out_cap > space) out_cap = space;
+
+		ResampledFrames chunk = resample_audio(frames + used, (int)amount, snd.sample_rate_in, snd.sample_rate_out, ratio, out_cap);
+		if (chunk.frame_count > 0)
+		{
+			pthread_mutex_lock(&audio_mutex);
+			int n = chunk.frame_count;
+			int first = MIN(n, snd.frame_count - snd.frame_in);
+			memcpy(snd.buffer + snd.frame_in, chunk.frames, (size_t)first * sizeof(SND_Frame));
+			if (n > first)
+				memcpy(snd.buffer, chunk.frames + first, (size_t)(n - first) * sizeof(SND_Frame));
+			snd.frame_in += n;
+			if (snd.frame_in >= snd.frame_count)
+				snd.frame_in -= snd.frame_count;
+			pthread_mutex_unlock(&audio_mutex);
 		}
-		pthread_mutex_unlock(&audio_mutex);
-		free(chunk.frames);
 		space -= chunk.frame_count;
 		used += chunk.input_used;
 		if (!chunk.frame_count && !chunk.input_used) break;
@@ -3448,6 +3487,7 @@ void SND_quit(void)
 		free(snd.buffer);
 		snd.buffer = NULL;
 	}
+	freeResampleScratch();
 }
 
 void SND_resetAudio(double sample_rate, double frame_rate)

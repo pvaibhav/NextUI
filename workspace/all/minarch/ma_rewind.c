@@ -213,6 +213,35 @@ static int Rewind_write_entry_locked(const uint8_t *compressed, size_t dest_len,
 	return 1;
 }
 
+static void xor_bytes(uint8_t * __restrict dst, const uint8_t * __restrict a,
+	const uint8_t * __restrict b, size_t size) {
+	size_t i = 0;
+	for (; i + sizeof(uint64_t) <= size; i += sizeof(uint64_t)) {
+		uint64_t aw, bw;
+		memcpy(&aw, a + i, sizeof(uint64_t));
+		memcpy(&bw, b + i, sizeof(uint64_t));
+		uint64_t dw = aw ^ bw;
+		memcpy(dst + i, &dw, sizeof(uint64_t));
+	}
+	for (; i < size; i++) {
+		dst[i] = a[i] ^ b[i];
+	}
+}
+
+static void xor_bytes_inplace(uint8_t * __restrict dst, const uint8_t * __restrict src, size_t size) {
+	size_t i = 0;
+	for (; i + sizeof(uint64_t) <= size; i += sizeof(uint64_t)) {
+		uint64_t dw, sw;
+		memcpy(&dw, dst + i, sizeof(uint64_t));
+		memcpy(&sw, src + i, sizeof(uint64_t));
+		dw ^= sw;
+		memcpy(dst + i, &dw, sizeof(uint64_t));
+	}
+	for (; i < size; i++) {
+		dst[i] ^= src[i];
+	}
+}
+
 static int Rewind_compress_state(uint8_t **src_slot, size_t *dest_len, int *is_keyframe_out) {
 	if (!src_slot || !*src_slot || !rewind_ctx.scratch || !dest_len) return -1;
 	uint8_t *src = *src_slot;
@@ -233,21 +262,7 @@ static int Rewind_compress_state(uint8_t **src_slot, size_t *dest_len, int *is_k
 	const uint8_t *compress_src = src;
 	int used_delta = 0;
 	if (rewind_ctx.has_prev_enc && rewind_ctx.prev_state_enc && rewind_ctx.delta_buf) {
-		size_t state_size = rewind_ctx.state_size;
-		size_t i = 0;
-		uint8_t * __restrict d = rewind_ctx.delta_buf;
-		const uint8_t * __restrict s = src;
-		const uint8_t * __restrict p = rewind_ctx.prev_state_enc;
-		for (; i + sizeof(uint64_t) <= state_size; i += sizeof(uint64_t)) {
-			uint64_t sw, pw;
-			memcpy(&sw, s + i, sizeof(uint64_t));
-			memcpy(&pw, p + i, sizeof(uint64_t));
-			uint64_t dw = sw ^ pw;
-			memcpy(d + i, &dw, sizeof(uint64_t));
-		}
-		for (; i < state_size; i++) {
-			d[i] = s[i] ^ p[i];
-		}
+		xor_bytes(rewind_ctx.delta_buf, src, rewind_ctx.prev_state_enc, rewind_ctx.state_size);
 		compress_src = rewind_ctx.delta_buf;
 		used_delta = 1;
 	}
@@ -646,6 +661,7 @@ int Rewind_step_back(void) {
 	RewindEntry *e = &rewind_ctx.entries[idx];
 
 	int decode_ok = 1;
+	const uint8_t *unserialize_src = rewind_ctx.state_buf;
 	if (rewind_ctx.compress) {
 		// Decompress into delta_buf first (it may contain XOR delta or full state)
 		int res = LZ4_decompress_safe((const char*)rewind_ctx.buffer + e->offset,
@@ -655,34 +671,29 @@ int Rewind_step_back(void) {
 				res, rewind_ctx.state_size, e->size, e->offset, idx, rewind_ctx.entry_head, rewind_ctx.entry_tail, rewind_ctx.entry_count, rewind_ctx.head, rewind_ctx.tail);
 			decode_ok = 0;
 		} else if (e->is_keyframe) {
-			// This is a keyframe (full state), just copy it directly
-			memcpy(rewind_ctx.state_buf, rewind_ctx.delta_buf, rewind_ctx.state_size);
+			// This is a keyframe (full state)
 			if (rewind_ctx.prev_state_dec) {
-				memcpy(rewind_ctx.prev_state_dec, rewind_ctx.state_buf, rewind_ctx.state_size);
+				memcpy(rewind_ctx.prev_state_dec, rewind_ctx.delta_buf, rewind_ctx.state_size);
 				rewind_ctx.has_prev_dec = 1;
+				unserialize_src = rewind_ctx.prev_state_dec;
+			} else {
+				unserialize_src = rewind_ctx.delta_buf;
 			}
 		} else if (rewind_ctx.has_prev_dec && rewind_ctx.prev_state_dec) {
-			// Delta decompression: XOR the delta with prev_state_dec to recover the actual state
-			// prev_state_dec holds the current state (state N), delta = state_N XOR state_(N-1)
-			// So: state_(N-1) = delta XOR state_N = delta XOR prev_state_dec
-			size_t state_size = rewind_ctx.state_size;
-			uint8_t *result = rewind_ctx.state_buf;
-			const uint8_t *delta = rewind_ctx.delta_buf;
-			const uint8_t *prev = rewind_ctx.prev_state_dec;
-			// Byte-by-byte XOR to avoid unaligned memory access issues
-			for (size_t i = 0; i < state_size; i++) {
-				result[i] = delta[i] ^ prev[i];
-			}
-			// Update prev_state_dec to the state we just recovered (for next rewind step)
-			memcpy(rewind_ctx.prev_state_dec, result, state_size);
+			// Delta decompression: state_(N-1) = delta XOR state_N = delta XOR prev_state_dec.
+			// XOR in place so prev_state_dec directly holds the recovered state without an extra copy.
+			xor_bytes_inplace(rewind_ctx.prev_state_dec, rewind_ctx.delta_buf, rewind_ctx.state_size);
+			unserialize_src = rewind_ctx.prev_state_dec;
 		} else {
 			// Delta frame but no previous state - this shouldn't happen with proper keyframe tracking
 			// Fall back to treating it as a full state (may produce incorrect results)
 			LOG_warn("Rewind: delta frame without previous state, results may be incorrect\n");
-			memcpy(rewind_ctx.state_buf, rewind_ctx.delta_buf, rewind_ctx.state_size);
 			if (rewind_ctx.prev_state_dec) {
-				memcpy(rewind_ctx.prev_state_dec, rewind_ctx.state_buf, rewind_ctx.state_size);
+				memcpy(rewind_ctx.prev_state_dec, rewind_ctx.delta_buf, rewind_ctx.state_size);
 				rewind_ctx.has_prev_dec = 1;
+				unserialize_src = rewind_ctx.prev_state_dec;
+			} else {
+				unserialize_src = rewind_ctx.delta_buf;
 			}
 		}
 	} else {
@@ -705,7 +716,7 @@ int Rewind_step_back(void) {
 		return REWIND_STEP_EMPTY;
 	}
 
-	if (!core.unserialize(rewind_ctx.state_buf, rewind_ctx.state_size)) {
+	if (!core.unserialize(unserialize_src, rewind_ctx.state_size)) {
 		LOG_error("Rewind: unserialize failed\n");
 		Rewind_drop_oldest_locked();
 		pthread_mutex_unlock(&rewind_ctx.lock);

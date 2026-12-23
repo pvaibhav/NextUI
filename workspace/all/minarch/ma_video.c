@@ -656,13 +656,36 @@ static void screen_flip(SDL_Surface* screen) {
 	}
 }
 
+static uint32_t *fade_buf = NULL;
+static size_t fade_buf_pixels = 0;
+
+static void freeFadeBuf(void) {
+    free(fade_buf);
+    fade_buf = NULL;
+    fade_buf_pixels = 0;
+}
+
 // couple of animation functions for pixel data keeping them all cause wanna use them later
 void applyFadeIn(uint32_t **data, size_t pitch, unsigned width, unsigned height, int *frame_counter, int max_frames) {
-    size_t pixels_per_row = pitch / sizeof(uint32_t);
-    static uint32_t temp_buffer[1920 * 1080];
-
     if (*frame_counter >= max_frames) {
         return;
+    }
+
+    size_t pixels_per_row = pitch / sizeof(uint32_t);
+    if (!width || !height || pixels_per_row < width || height > SIZE_MAX / sizeof(uint32_t) / pixels_per_row) {
+        *frame_counter = max_frames;
+        return;
+    }
+
+    size_t needed = (size_t)height * pixels_per_row;
+    if (needed > fade_buf_pixels) {
+        uint32_t *buf = realloc(fade_buf, needed * sizeof(uint32_t));
+        if (!buf) {
+            *frame_counter = max_frames;
+            return;
+        }
+        fade_buf = buf;
+        fade_buf_pixels = needed;
     }
 
     float progress = (float)(*frame_counter) / (float)max_frames;
@@ -686,12 +709,12 @@ void applyFadeIn(uint32_t **data, size_t pitch, unsigned width, unsigned height,
             b = (uint8_t)(b * fade_alpha);
             a = (uint8_t)(a * fade_alpha);
 
-			temp_buffer[idx] = ((uint32_t)r) | ((uint32_t)g << 8) | ((uint32_t)b << 16) | ((uint32_t)a << 24);
+			fade_buf[idx] = ((uint32_t)r) | ((uint32_t)g << 8) | ((uint32_t)b << 16) | ((uint32_t)a << 24);
         }
     }
 
     (*frame_counter)++;
-    *data = temp_buffer;
+    *data = fade_buf;
 }
 
 static void drawDebugHud(const void* data, unsigned width, unsigned height, size_t pitch, enum retro_pixel_format fmt)
@@ -725,16 +748,16 @@ static void drawDebugHud(const void* data, unsigned width, unsigned height, size
 		sprintf(debug_text, "%.1f/%.1f A:%.1f M:%.1f D:%d", perf.fps, perf.req_fps, perf.avg_frame_ms, perf.max_frame_ms, perf.frame_drops);
 		blitBitmapText(debug_text,x,-y,(uint32_t*)data,pitch / 4, width,height);
 		
-		// CPU stats
-		PLAT_getCPUSpeed();
-		PLAT_getCPUTemp();
-		sprintf(debug_text, "%.0f%%/%ihz/%ic", perf.cpu_usage, perf.cpu_speed, perf.cpu_temp);
-		blitBitmapText(debug_text,x,-y - 14,(uint32_t*)data,pitch / 4, width,height);
-		
-		static uint32_t last_gpu_sample;
+		// CPU & GPU stats (throttled to 500 ms to avoid per-frame sysfs reads)
+		static uint32_t last_hw_sample;
+		static char cpu_text[64];
 		static char gpu_text[64];
-		if (now - last_gpu_sample >= 500) {
-			last_gpu_sample = now;
+		if (now - last_hw_sample >= 500) {
+			last_hw_sample = now;
+			PLAT_getCPUSpeed();
+			PLAT_getCPUTemp();
+			snprintf(cpu_text, sizeof(cpu_text), "%.0f%%/%ihz/%ic", perf.cpu_usage, perf.cpu_speed, perf.cpu_temp);
+
 			PLAT_getGPUStats();
 			PLAT_getGPUTemp();
 
@@ -744,6 +767,7 @@ static void drawDebugHud(const void* data, unsigned width, unsigned height, size
 			if (perf.gpu_speed > 0) snprintf(speed, sizeof(speed), "%iMHz", perf.gpu_speed);
 			snprintf(gpu_text, sizeof(gpu_text), "%s/%s/%ic", usage, speed, perf.gpu_temp);
 		}
+		blitBitmapText(cpu_text,x,-y - 14,(uint32_t*)data,pitch / 4, width,height);
 		blitBitmapText(gpu_text,x,-y - 28,(uint32_t*)data,pitch / 4, width,height);
 
 		if(currentshaderpass>0) {
@@ -761,13 +785,12 @@ static void drawDebugHud(const void* data, unsigned width, unsigned height, size
 static int fadein_frame = 0;
 #define FADEIN_FRAMES 8
 static int has_rendered_frame = 0;
+static uint32_t last_flip_time = 0;
 
-static void video_refresh_callback_main(const void *data, unsigned width, unsigned height, size_t pitch, size_t pitch_565) {
+static void video_refresh_callback_main(const void *data, unsigned width, unsigned height, size_t pitch, size_t pitch_565, int src_xrgb) {
 	// return;
 
 	Special_render();
-	
-	static uint32_t last_flip_time = 0;
 	
 	if (fast_forward && SDL_GetTicks() - last_flip_time < 16) return;
 
@@ -790,22 +813,31 @@ static void video_refresh_callback_main(const void *data, unsigned width, unsign
 	}
 	
 	// debug
-	if (show_debug) drawDebugHud(data, width, height, pitch, fmt);
+	if (show_debug && data) drawDebugHud(data, width, height, pitch, fmt);
 	
 	if(fadein_frame<=FADEIN_FRAMES) {
-		if (fadein_frame<FADEIN_FRAMES) applyFadeIn((uint32_t **) &data, pitch, width, height, &fadein_frame, FADEIN_FRAMES);
-		else fadein_frame++;
+		if (data && fadein_frame<FADEIN_FRAMES) applyFadeIn((uint32_t **) &data, pitch, width, height, &fadein_frame, FADEIN_FRAMES);
+		else if (fadein_frame>=FADEIN_FRAMES) {
+			fadein_frame++;
+			freeFadeBuf();
+		}
 		// includes the first unfaded frame: it has to replace the last faded upload even when it is a duplicate
 		renderer.src_dirty = 1;
 	}
 
 	renderer.src = (void*)data;
 	renderer.src_565_p = pitch_565;
+	renderer.src_xrgb = src_xrgb;
 	renderer.dst = screen->pixels;
 	GFX_blitRenderer(&renderer);
 
 	screen_flip(screen);
 	has_rendered_frame = 1;
+	if (src_xrgb) {
+		// Core owns the XRGB8888 buffer only until video_refresh_callback returns.
+		renderer.src = NULL;
+		renderer.src_xrgb = 0;
+	}
 	last_flip_time = SDL_GetTicks();
 }
 
@@ -813,6 +845,7 @@ static unsigned frame_width, frame_height;
 static Uint32* rgbaData = NULL;
 static size_t rgbaDataSize = 0;
 static int retained_565;
+static int retained_xrgb;
 
 // ARM NEON SIMD optimization for pixel format conversion
 #if defined(__ARM_NEON) || defined(__aarch64__)
@@ -977,28 +1010,41 @@ void video_refresh_callback(const void* data, unsigned width, unsigned height, s
 	// duplicate can be re-uploaded after a context reset or converted when a CPU effect is enabled.
 	uint16_t *packed = (uint16_t *)(rgbaData + pixels);
 	const size_t packed_pitch = width * sizeof(*packed);
-	int can_upload_565 = !show_debug &&
+	int can_upload_565 = !show_debug && GFX_supportsFastRGB565Upload() &&
 		screen_scaling != SCALE_CROPPED && fadein_frame >= FADEIN_FRAMES;
+	int will_present = !fast_forward || SDL_GetTicks() - last_flip_time >= 16;
+	int can_swizzle_xrgb = !show_debug && !ambient_mode && GFX_supportsXRGBSwizzle() &&
+		screen_scaling != SCALE_CROPPED && fadein_frame >= FADEIN_FRAMES && will_present;
+	int direct_xrgb = 0;
 	if (data) {
 		frame_width = width;
 		frame_height = height;
 		retained_565 = fmt == RETRO_PIXEL_FORMAT_RGB565 && can_upload_565;
+		direct_xrgb = fmt == RETRO_PIXEL_FORMAT_XRGB8888 && can_swizzle_xrgb &&
+			pitch == width * sizeof(Uint32);
+		retained_xrgb = direct_xrgb;
 		if (retained_565) {
 			if (pitch == packed_pitch) memcpy(packed, data, pixels * sizeof(*packed));
 			else for (unsigned y = 0; y < height; y++)
 				memcpy(packed + (size_t)y * width, (const uint8_t *)data + y * pitch, packed_pitch);
+		} else if (direct_xrgb) {
+			// Tightly packed XRGB8888 is uploaded directly via GL_TEXTURE_SWIZZLE_* in PLAT_GL_Swap.
 		} else if (fmt == RETRO_PIXEL_FORMAT_XRGB8888) {
 			convert_xrgb8888_to_rgba(data, rgbaData, width, height, pitch);
 		} else {
 			convert_rgb565_to_rgba(data, rgbaData, width, height, pitch);
 		}
 		renderer.src_dirty = 1;
+	} else if (retained_xrgb) {
+		// Previous frame lives only in the GL source texture; keep data NULL so PLAT_GL_Swap reuses it.
 	} else if (retained_565 && !can_upload_565) {
 		convert_rgb565_to_rgba(packed, rgbaData, width, height, packed_pitch);
 		retained_565 = 0;
 		renderer.src_dirty = 1;
 	}
-	data = retained_565 ? (const void *)packed : (const void *)rgbaData;
+	if (!direct_xrgb && !retained_xrgb) {
+		data = retained_565 ? (const void *)packed : (const void *)rgbaData;
+	}
 	pitch = width * sizeof(Uint32);
 
 	// Set ambient lighting color (if enabled)
@@ -1008,12 +1054,21 @@ void video_refresh_callback(const void* data, unsigned width, unsigned height, s
 
 
 	// Render the frame
-	video_refresh_callback_main(data, width, height, pitch, retained_565 ? packed_pitch : 0);
+	video_refresh_callback_main(data, width, height, pitch, retained_565 ? packed_pitch : 0, direct_xrgb);
+	if (direct_xrgb && renderer.src_dirty) {
+		// GL texture allocation failed; keep a CPU copy so duplicate frames can retry.
+		convert_xrgb8888_to_rgba(data, rgbaData, width, height, pitch);
+		retained_xrgb = 0;
+	}
 }
 
 void Video_cleanup(void) {
 	renderer.src = NULL;
 	has_rendered_frame = 0;
+	renderer.src_xrgb = 0;
+	retained_565 = 0;
+	retained_xrgb = 0;
+	freeFadeBuf();
 	if (rgbaData) {
 		free(rgbaData);
 		rgbaData = NULL;

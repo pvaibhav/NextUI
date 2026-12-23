@@ -243,6 +243,7 @@ typedef struct GFX_Renderer {
 	void* src; // NULL when the frame only exists in the GL source texture
 	int src_dirty; // src changed since the GL renderer last uploaded it; set by the frontend, cleared by PLAT_GL_Swap
 	int src_565_p; // pitch in bytes when src is RGB565, 0 when it is tightly packed RGBA8888
+	int src_xrgb; // 1 when src is tightly packed little-endian XRGB8888 for GL texture swizzle
 	void* dst;
 	void* blit;
 	double aspect; // 0 for integer, -1 for fullscreen, otherwise aspect ratio, used for SDL2 accelerated scaling
@@ -344,6 +345,8 @@ void GFX_flip(SDL_Surface* screen);
 void PLAT_flipHidden();
 void GFX_flip_fixed_rate(SDL_Surface* screen, double target_fps); // if target_fps is 0, then use the native screen FPS
 #define GFX_supportsOverscan PLAT_supportsOverscan // (void)
+#define GFX_supportsFastRGB565Upload PLAT_supportsFastRGB565Upload // (void)
+#define GFX_supportsXRGBSwizzle PLAT_supportsXRGBSwizzle // (void)
 void GFX_sync(void); // call this to maintain 60fps when not calling GFX_flip() this frame
 void GFX_delay(void); // gfx_sync() is only for everywhere where there is no audio buffer to rely on for delaying, stupid so doing gfx_delay() for like waiting for input loop in binding menu. Need to remove gfx_sync() everwhere eventually
 void GFX_quit(void);
@@ -756,6 +759,8 @@ void PLAT_initShaders();
 void PLAT_initNotificationTexture(void);
 ShaderParam* PLAT_getShaderPragmas(int i);
 int PLAT_supportsOverscan(void);
+int PLAT_supportsFastRGB565Upload(void);
+int PLAT_supportsXRGBSwizzle(void);
 
 #define PWR_LOW_CHARGE 10
 void PLAT_getBatteryStatus(int* is_charging, int* charge); // 0,1 and 0,10,20,40,60,80,100

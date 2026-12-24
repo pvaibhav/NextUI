@@ -199,18 +199,35 @@ void input_poll_callback(void) {
 		}
 	}
 
+	uint32_t analog_up = 0, analog_down = 0, analog_left = 0, analog_right = 0;
+	if (analog_dpad == ANALOG_DPAD_LEFT || analog_dpad == ANALOG_DPAD_BOTH) {
+		analog_up    |= BTN_ANALOG_UP;
+		analog_down  |= BTN_ANALOG_DOWN;
+		analog_left  |= BTN_ANALOG_LEFT;
+		analog_right |= BTN_ANALOG_RIGHT;
+	}
+	if (analog_dpad == ANALOG_DPAD_RIGHT || analog_dpad == ANALOG_DPAD_BOTH) {
+		analog_up    |= BTN_RANALOG_UP;
+		analog_down  |= BTN_RANALOG_DOWN;
+		analog_left  |= BTN_RANALOG_LEFT;
+		analog_right |= BTN_RANALOG_RIGHT;
+	}
+
 	buttons = 0;
 	for (int i=0; config.controls[i].name; i++) {
 		ButtonMapping* mapping = &config.controls[i];
 		if (mapping->local < 0) continue; // present buttons can still be unbound
 		uint32_t btn = 1u << mapping->local;
 		if (mapping->local < LOCAL_BUTTON_COUNT && (consumed_mask >> mapping->local) & 1) continue;
+		// a stick only doubles as the dpad if the user asked for it. the stick's
+		// own bits are always live, so binding a direction to some other core
+		// button keeps working with this set to Off.
 		if (gamepad_type==0) {
 			switch(btn) {
-				case BTN_DPAD_UP:    btn = BTN_UP;    break;
-				case BTN_DPAD_DOWN:  btn = BTN_DOWN;  break;
-				case BTN_DPAD_LEFT:  btn = BTN_LEFT;  break;
-				case BTN_DPAD_RIGHT: btn = BTN_RIGHT; break;
+				case BTN_DPAD_UP:    btn |= analog_up;    break;
+				case BTN_DPAD_DOWN:  btn |= analog_down;  break;
+				case BTN_DPAD_LEFT:  btn |= analog_left;  break;
+				case BTN_DPAD_RIGHT: btn |= analog_right; break;
 			}
 		}
 		if (PAD_isPressed(btn) && (!mapping->mod || PAD_isPressed(BTN_MENU))) {

@@ -532,26 +532,17 @@ extern PAD_Context pad;
 #define PAD_poll PLAT_pollInput
 #define PAD_wake PLAT_shouldWake
 
-// which analog sticks are digitised into the BTN_(R)ANALOG_* bits that BTN_UP
-// and friends alias. equivalent to RetroArch's "Analog to Digital Type".
-enum {
-	ANALOG_DPAD_OFF = 0,
-	ANALOG_DPAD_LEFT,
-	ANALOG_DPAD_RIGHT,
-	ANALOG_DPAD_BOTH,
-};
-void PAD_setAnalogDpadMode(int mode);
-
 enum {
 	PAD_AXIS_LX,
 	PAD_AXIS_LY,
 	PAD_AXIS_RX,
 	PAD_AXIS_RY,
 };
-// Report one stick axis. Stores the raw value for RETRO_DEVICE_ANALOG and, when
-// the dpad mode says that stick counts, digitises it into its BTN_(R)ANALOG_*
-// bits. Every PLAT_pollInput must route axes through here rather than poking
-// pad.laxis/raxis directly, so the mode is honoured on every platform.
+// Report one stick axis. Stores the raw value for RETRO_DEVICE_ANALOG and
+// digitises it into its own BTN_(R)ANALOG_* bits, so a stick direction can be
+// bound like any other input. Whether a stick ALSO acts as the dpad is the
+// consumer's call (minarch's FE_OPT_ANALOG_DPAD). Every PLAT_pollInput must
+// route axes through here rather than poking pad.laxis/raxis directly.
 void PAD_setAxis(int axis, int value, uint32_t tick);
 
 void PAD_reset(void);

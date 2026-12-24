@@ -133,7 +133,7 @@ void Config_syncFrontend(char* key, int value) {
 		i = FE_OPT_OVERCLOCK;
 	}
 	else if (exactMatch(key,config.frontend.options[FE_OPT_ANALOG_DPAD].key)) {
-		PAD_setAnalogDpadMode(value);
+		analog_dpad = value;
 		i = FE_OPT_ANALOG_DPAD;
 	}
 	else if (exactMatch(key,config.frontend.options[FE_OPT_DEBUG].key)) {
@@ -1017,7 +1017,7 @@ static char* ambient_labels[] = {
 	NULL
 };
 
-// order must match the ANALOG_DPAD_* enum in api.h
+// order must match the ANALOG_DPAD_* enum in ma_internal.h
 static char* analog_dpad_labels[] = {
 	"Off",
 	"Left stick",
@@ -1271,6 +1271,14 @@ static const char* device_button_names[LOCAL_BUTTON_COUNT] = {
 	[BTN_ID_R3]			= "R3",
 	[BTN_ID_L4]			= "L4",
 	[BTN_ID_R4]			= "R4",
+	[BTN_ID_ANALOG_UP]		= "LS UP",
+	[BTN_ID_ANALOG_DOWN]		= "LS DOWN",
+	[BTN_ID_ANALOG_LEFT]		= "LS LEFT",
+	[BTN_ID_ANALOG_RIGHT]	= "LS RIGHT",
+	[BTN_ID_RANALOG_UP]		= "RS UP",
+	[BTN_ID_RANALOG_DOWN]	= "RS DOWN",
+	[BTN_ID_RANALOG_LEFT]	= "RS LEFT",
+	[BTN_ID_RANALOG_RIGHT]	= "RS RIGHT",
 };
 
 
@@ -1295,6 +1303,14 @@ char* button_labels[] = {
 	"R3",
 	"L4",
 	"R4",
+	"LS UP",
+	"LS DOWN",
+	"LS LEFT",
+	"LS RIGHT",
+	"RS UP",
+	"RS DOWN",
+	"RS LEFT",
+	"RS RIGHT",
 	"MENU+UP",
 	"MENU+DOWN",
 	"MENU+LEFT",
@@ -1313,6 +1329,14 @@ char* button_labels[] = {
 	"MENU+R3",
 	"MENU+L4",
 	"MENU+R4",
+	"MENU+LS UP",
+	"MENU+LS DOWN",
+	"MENU+LS LEFT",
+	"MENU+LS RIGHT",
+	"MENU+RS UP",
+	"MENU+RS DOWN",
+	"MENU+RS LEFT",
+	"MENU+RS RIGHT",
 	NULL,
 };
 static char* overclock_labels[] = {

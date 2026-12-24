@@ -162,8 +162,11 @@ enum
 
 #ifndef BTN_A // prevent collisions with input.h in keymon
 // TODO: doesn't this belong in api.h? it's meaningless without PAD_*
+// NOTE: every id the user can bind to must stay contiguous from 0 through
+// BTN_ID_RANALOG_RIGHT -- minarch's label table is indexed off this order and
+// its LOCAL_BUTTON_COUNT must match. Ids the user can't bind go after them.
 enum {
-	BTN_ID_NONE = -1,
+	BTN_ID_NONE		= -1,
 	BTN_ID_DPAD_UP,
 	BTN_ID_DPAD_DOWN,
 	BTN_ID_DPAD_LEFT,
@@ -182,29 +185,30 @@ enum {
 	BTN_ID_R3,
 	BTN_ID_L4,
 	BTN_ID_R4,
-	BTN_ID_MENU,
-	BTN_ID_PLUS,
-	BTN_ID_MINUS,
-	BTN_ID_POWER,	
-	BTN_ID_POWEROFF,
 
 	BTN_ID_ANALOG_UP,
 	BTN_ID_ANALOG_DOWN,
 	BTN_ID_ANALOG_LEFT,
 	BTN_ID_ANALOG_RIGHT,
 
-	BTN_ID_HOME,
-
 	BTN_ID_RANALOG_UP,
 	BTN_ID_RANALOG_DOWN,
 	BTN_ID_RANALOG_LEFT,
 	BTN_ID_RANALOG_RIGHT,
 
+	// not bindable
+	BTN_ID_MENU,
+	BTN_ID_PLUS,
+	BTN_ID_MINUS,
+	BTN_ID_POWER,
+	BTN_ID_POWEROFF,
+	BTN_ID_HOME,
+
 	BTN_ID_COUNT, // must stay <= 32, pad state is a uint32_t bitmask
 };
 enum {
 	BTN_NONE		= 0,
-	BTN_DPAD_UP 	= 1 << BTN_ID_DPAD_UP,
+	BTN_DPAD_UP		= 1 << BTN_ID_DPAD_UP,
 	BTN_DPAD_DOWN	= 1 << BTN_ID_DPAD_DOWN,
 	BTN_DPAD_LEFT	= 1 << BTN_ID_DPAD_LEFT,
 	BTN_DPAD_RIGHT	= 1 << BTN_ID_DPAD_RIGHT,
@@ -222,33 +226,35 @@ enum {
 	BTN_R3			= 1 << BTN_ID_R3,
 	BTN_L4			= 1 << BTN_ID_L4,
 	BTN_R4			= 1 << BTN_ID_R4,
+
+	BTN_ANALOG_UP	= 1 << BTN_ID_ANALOG_UP,
+	BTN_ANALOG_DOWN	= 1 << BTN_ID_ANALOG_DOWN,
+	BTN_ANALOG_LEFT	= 1 << BTN_ID_ANALOG_LEFT,
+	BTN_ANALOG_RIGHT= 1 << BTN_ID_ANALOG_RIGHT,
+
+	BTN_RANALOG_UP	= 1 << BTN_ID_RANALOG_UP,
+	BTN_RANALOG_DOWN= 1 << BTN_ID_RANALOG_DOWN,
+	BTN_RANALOG_LEFT= 1 << BTN_ID_RANALOG_LEFT,
+	BTN_RANALOG_RIGHT= 1 << BTN_ID_RANALOG_RIGHT,
+
 	BTN_MENU		= 1 << BTN_ID_MENU,
 	BTN_PLUS		= 1 << BTN_ID_PLUS,
 	BTN_MINUS		= 1 << BTN_ID_MINUS,
 	BTN_POWER		= 1 << BTN_ID_POWER,
 	BTN_POWEROFF	= 1 << BTN_ID_POWEROFF,
 
-	BTN_ANALOG_UP 	= 1 << BTN_ID_ANALOG_UP,
-	BTN_ANALOG_DOWN	= 1 << BTN_ID_ANALOG_DOWN,
-	BTN_ANALOG_LEFT	= 1 << BTN_ID_ANALOG_LEFT,
-	BTN_ANALOG_RIGHT= 1 << BTN_ID_ANALOG_RIGHT,
-	BTN_HOME		= 1 << BTN_ID_HOME,
+	// both sticks drive the dpad aliases so menus and anything bound to a
+	// direction respond to either; minarch gates the in-game aliasing per
+	// stick, see FE_OPT_ANALOG_DPAD
+	BTN_UP			= BTN_DPAD_UP | BTN_ANALOG_UP | BTN_RANALOG_UP,
+	BTN_DOWN		= BTN_DPAD_DOWN | BTN_ANALOG_DOWN | BTN_RANALOG_DOWN,
+	BTN_LEFT		= BTN_DPAD_LEFT | BTN_ANALOG_LEFT | BTN_RANALOG_LEFT,
+	BTN_RIGHT		= BTN_DPAD_RIGHT | BTN_ANALOG_RIGHT | BTN_RANALOG_RIGHT,
 };
 
-// the right stick lands on bits 28-31, and bit 31 isn't representable as an
-// `int` enumerator, so these (and the aliases that OR them in) have to be
-// unsigned macros rather than enum members
-#define BTN_RANALOG_UP		(1u << BTN_ID_RANALOG_UP)
-#define BTN_RANALOG_DOWN	(1u << BTN_ID_RANALOG_DOWN)
-#define BTN_RANALOG_LEFT	(1u << BTN_ID_RANALOG_LEFT)
-#define BTN_RANALOG_RIGHT	(1u << BTN_ID_RANALOG_RIGHT)
-
-// both sticks can drive the dpad aliases; whether they actually produce these
-// bits is decided at poll time, see PAD_setAnalogDpadMode()
-#define BTN_UP 		(BTN_DPAD_UP | BTN_ANALOG_UP | BTN_RANALOG_UP)
-#define BTN_DOWN 	(BTN_DPAD_DOWN | BTN_ANALOG_DOWN | BTN_RANALOG_DOWN)
-#define BTN_LEFT	(BTN_DPAD_LEFT | BTN_ANALOG_LEFT | BTN_RANALOG_LEFT)
-#define BTN_RIGHT	(BTN_DPAD_RIGHT | BTN_ANALOG_RIGHT | BTN_RANALOG_RIGHT)
+// BTN_ID_HOME is the last id, so its mask is bit 31 -- not representable as an
+// `int` enumerator, so it has to be an unsigned macro
+#define BTN_HOME	(1u << BTN_ID_HOME)
 #endif
 
 #endif

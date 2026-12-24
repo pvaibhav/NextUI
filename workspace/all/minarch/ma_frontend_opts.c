@@ -240,9 +240,11 @@ static int OptionControls_bind(MenuList* list, int i) {
 		GFX_startFrame();
 		PAD_poll();
 
-		// NOTE: off by one because of the initial NONE value
-		for (int id=0; id<=LOCAL_BUTTON_COUNT; id++) {
-			if (PAD_justPressed(1 << (id-1))) {
+		// NOTE: off by one because of the initial NONE value, so start at 1 --
+		// id 0 is NONE and would shift by -1. moving a stick binds it too, since
+		// the analog directions are ordinary bindable ids.
+		for (int id=1; id<=LOCAL_BUTTON_COUNT; id++) {
+			if (PAD_justPressed(1u << (id-1))) {
 				item->value = id;
 				button->local = id - 1;
 				if (PAD_isPressed(BTN_MENU)) {
@@ -354,9 +356,11 @@ static int OptionShortcuts_bind(MenuList* list, int i) {
 		GFX_startFrame();
 		PAD_poll();
 
-		// NOTE: off by one because of the initial NONE value
-		for (int id=0; id<=LOCAL_BUTTON_COUNT; id++) {
-			if (PAD_justPressed(1 << (id-1))) {
+		// NOTE: off by one because of the initial NONE value, so start at 1 --
+		// id 0 is NONE and would shift by -1. moving a stick binds it too, since
+		// the analog directions are ordinary bindable ids.
+		for (int id=1; id<=LOCAL_BUTTON_COUNT; id++) {
+			if (PAD_justPressed(1u << (id-1))) {
 				item->value = id;
 				button->local = id - 1;
 				if (PAD_isPressed(BTN_MENU)) {

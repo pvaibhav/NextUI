@@ -3580,62 +3580,29 @@ static void PAD_setAnalog(int neg_id, int pos_id, int value, int repeat_at)
 	}
 }
 
-// default to both sticks so the right stick isn't dead out of the box; minarch
-// overrides this per game from FE_OPT_ANALOG_DPAD. the launcher and minarch are
-// separate processes, so this doesn't need resetting between them.
-static int analog_dpad_mode = ANALOG_DPAD_BOTH;
-void PAD_setAnalogDpadMode(int mode)
-{
-	if (mode < ANALOG_DPAD_OFF || mode > ANALOG_DPAD_BOTH)
-		return;
-
-	if (mode == analog_dpad_mode)
-		return;
-
-	analog_dpad_mode = mode;
-
-	// a stick we just stopped digitising may be holding a direction down, and
-	// axes only report on change, so nothing would ever release it
-	pad.is_pressed &= ~(BTN_ANALOG_UP | BTN_ANALOG_DOWN | BTN_ANALOG_LEFT | BTN_ANALOG_RIGHT |
-		BTN_RANALOG_UP | BTN_RANALOG_DOWN | BTN_RANALOG_LEFT | BTN_RANALOG_RIGHT);
-}
-
+// both sticks are always digitised into their own button bits so they can be
+// bound like any other input; whether a stick ALSO acts as the dpad is decided
+// by the consumer (minarch's FE_OPT_ANALOG_DPAD). the raw values are kept
+// either way for RETRO_DEVICE_ANALOG.
 void PAD_setAxis(int axis, int value, uint32_t tick)
 {
-	int as_dpad;
-	switch (axis)
-	{
-		case PAD_AXIS_LX:
-		case PAD_AXIS_LY:
-			as_dpad = (analog_dpad_mode == ANALOG_DPAD_LEFT || analog_dpad_mode == ANALOG_DPAD_BOTH);
-			break;
-		case PAD_AXIS_RX:
-		case PAD_AXIS_RY:
-			as_dpad = (analog_dpad_mode == ANALOG_DPAD_RIGHT || analog_dpad_mode == ANALOG_DPAD_BOTH);
-			break;
-		default:
-			return;
-	}
-
-	// the raw value is always stored: minarch hands it to cores as
-	// RETRO_DEVICE_ANALOG whether or not the stick also acts as the dpad
 	switch (axis)
 	{
 		case PAD_AXIS_LX:
 			pad.laxis.x = value;
-			if (as_dpad) PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, value, tick + PAD_REPEAT_DELAY);
+			PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, value, tick + PAD_REPEAT_DELAY);
 			break;
 		case PAD_AXIS_LY:
 			pad.laxis.y = value;
-			if (as_dpad) PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, value, tick + PAD_REPEAT_DELAY);
+			PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, value, tick + PAD_REPEAT_DELAY);
 			break;
 		case PAD_AXIS_RX:
 			pad.raxis.x = value;
-			if (as_dpad) PAD_setAnalog(BTN_ID_RANALOG_LEFT, BTN_ID_RANALOG_RIGHT, value, tick + PAD_REPEAT_DELAY);
+			PAD_setAnalog(BTN_ID_RANALOG_LEFT, BTN_ID_RANALOG_RIGHT, value, tick + PAD_REPEAT_DELAY);
 			break;
 		case PAD_AXIS_RY:
 			pad.raxis.y = value;
-			if (as_dpad) PAD_setAnalog(BTN_ID_RANALOG_UP, BTN_ID_RANALOG_DOWN, value, tick + PAD_REPEAT_DELAY);
+			PAD_setAnalog(BTN_ID_RANALOG_UP, BTN_ID_RANALOG_DOWN, value, tick + PAD_REPEAT_DELAY);
 			break;
 	}
 }

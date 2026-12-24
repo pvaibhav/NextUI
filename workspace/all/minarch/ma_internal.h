@@ -136,7 +136,9 @@ extern int rewind_init_ready;
    Moved from minarch.c so the input module can access them.
    ----------------------------------------------------------------------- */
 
-#define LOCAL_BUTTON_COUNT 18 // depends on device
+// every BTN_ID_ from 0 up to (but excluding) this is user-bindable; must match
+// the contiguous bindable run in defines.h, which ends at BTN_ID_RANALOG_RIGHT
+#define LOCAL_BUTTON_COUNT 26
 #define RETRO_BUTTON_COUNT 16 // allow L3/R3 to be remapped by user if desired, eg. Virtual Boy uses extra buttons for right d-pad
 
 typedef struct ButtonMapping {
@@ -200,6 +202,17 @@ extern ButtonMapping default_button_mapping[];
 extern ButtonMapping core_button_mapping[];
 extern int gamepad_type;
 extern int last_rewind_pressed;
+
+// which analog sticks ALSO act as the dpad in game, i.e. RetroArch's
+// "Analog to Digital Type". the stick's own BTN_(R)ANALOG_* bits are always
+// produced regardless, so they stay bindable on their own.
+enum {
+	ANALOG_DPAD_OFF = 0,
+	ANALOG_DPAD_LEFT,
+	ANALOG_DPAD_RIGHT,
+	ANALOG_DPAD_BOTH,
+};
+extern int analog_dpad;
 
 void Config_syncFrontend(char* key, int value);
 

@@ -65,6 +65,7 @@ int rewind_init_ready = 0; // gate Rewind_init from syncFrontend until startup i
 int overclock = 0; // auto
 int has_custom_controllers = 0;
 int gamepad_type = 0; // index in gamepad_labels/gamepad_values
+int analog_dpad = ANALOG_DPAD_BOTH;
 
 // these are no longer constants as of the RG CubeXX (even though they look like it)
 int DEVICE_WIDTH = 0;

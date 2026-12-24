@@ -283,11 +283,17 @@ struct Cheats; // forward declaration for Core_applyCheats
 
 // Label arrays
 extern char* button_labels[];
-extern char* gamepad_labels[];
-extern char* gamepad_values[];
+extern char** gamepad_labels; // filled from the core's SET_CONTROLLER_INFO
+extern char** gamepad_values;
+extern int gamepad_count;
 extern char* onoff_labels[];
 extern char* sync_ref_labels[];
 extern int has_custom_controllers;
+
+void Gamepad_setTypes(const struct retro_controller_description* types, unsigned num_types);
+int Gamepad_device(void);      // libretro device id for the current selection
+int Gamepad_isAnalog(void);    // selection reports sticks to the core
+void Gamepad_selectDevice(int device);
 
 // Shader option indices
 enum {

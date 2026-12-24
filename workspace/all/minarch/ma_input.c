@@ -222,7 +222,7 @@ void input_poll_callback(void) {
 		// a stick only doubles as the dpad if the user asked for it. the stick's
 		// own bits are always live, so binding a direction to some other core
 		// button keeps working with this set to Off.
-		if (gamepad_type==0) {
+		if (!Gamepad_isAnalog()) {
 			switch(btn) {
 				case BTN_DPAD_UP:    btn |= analog_up;    break;
 				case BTN_DPAD_DOWN:  btn |= analog_down;  break;

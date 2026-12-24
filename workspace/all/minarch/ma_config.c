@@ -426,10 +426,15 @@ static void Config_readOptionsString(char* cfg) {
 		Config_syncFrontend(option->key, option->value);
 	}
 	
-	if (has_custom_controllers && Config_getValue(cfg,"minarch_gamepad_type",value,NULL)) {
-		gamepad_type = strtol(value, NULL, 0);
-		int device = strtol(gamepad_values[gamepad_type], NULL, 0);
-		core.set_controller_port_device(0, device);
+	if (has_custom_controllers) {
+		if (Config_getValue(cfg,"minarch_gamepad_device",value,NULL)) {
+			Gamepad_selectDevice(strtol(value, NULL, 0));
+		}
+		// legacy key held an index into the old hardcoded {Standard, DualShock}
+		// list, which said nothing about what the core actually offers
+		else if (Config_getValue(cfg,"minarch_gamepad_type",value,NULL)) {
+			Gamepad_selectDevice(strtol(value, NULL, 0) == 1 ? 517 : RETRO_DEVICE_JOYPAD);
+		}
 	}
 	for (int i=0; i<config.core.count; i++) {
 		Option* option = &config.core.options[i];
@@ -645,7 +650,7 @@ void Config_write(int override) {
 		}
 	}
 	
-	if (has_custom_controllers) fprintf(file, "%s = %i\n", "minarch_gamepad_type", gamepad_type);
+	if (has_custom_controllers) fprintf(file, "%s = %i\n", "minarch_gamepad_device", Gamepad_device());
 	
 	for (int i=0; config.controls[i].name; i++) {
 		ButtonMapping* mapping = &config.controls[i];
@@ -696,7 +701,7 @@ void Config_restore(void) {
 	
 	if (has_custom_controllers) {
 		gamepad_type = 0;
-		core.set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
+		core.set_controller_port_device(0, Gamepad_device());
 	}
 
 	for (int i=0; config.controls[i].name; i++) {
@@ -1346,17 +1351,87 @@ static char* overclock_labels[] = {
 	NULL,
 };
 
-// TODO: this should be provided by the core
-char* gamepad_labels[] = {
-	"Standard",
-	"DualShock",
-	NULL,
-};
-char* gamepad_values[] = {
-	"1",
-	"517",
-	NULL,
-};
+// Filled from the core's RETRO_ENVIRONMENT_SET_CONTROLLER_INFO by
+// Gamepad_setTypes(). Falls back to a plain digital pad for cores that never
+// send one, which is every core that only has a joypad.
+#define MAX_GAMEPAD_TYPES 8
+static char* gamepad_labels_storage[MAX_GAMEPAD_TYPES + 1] = { "Standard", NULL };
+static char* gamepad_values_storage[MAX_GAMEPAD_TYPES + 1] = { "1", NULL };
+static int gamepad_owns_storage = 0; // whether the entries are ours to free
+char** gamepad_labels = gamepad_labels_storage;
+char** gamepad_values = gamepad_values_storage;
+int gamepad_count = 1;
+
+static void Gamepad_freeTypes(void) {
+	if (!gamepad_owns_storage) return;
+	for (int i = 0; i < gamepad_count; i++) {
+		free(gamepad_labels_storage[i]);
+		free(gamepad_values_storage[i]);
+	}
+	gamepad_owns_storage = 0;
+}
+
+void Gamepad_setTypes(const struct retro_controller_description* types, unsigned num_types) {
+	Gamepad_freeTypes();
+
+	int count = 0;
+	for (unsigned i = 0; i < num_types && count < MAX_GAMEPAD_TYPES; i++) {
+		if (!types[i].desc) continue;
+		// only pad-shaped devices: a mouse or lightgun offered in a gamepad
+		// picker would just break input for whoever selected it
+		unsigned base = types[i].id & RETRO_DEVICE_MASK;
+		if (base != RETRO_DEVICE_JOYPAD && base != RETRO_DEVICE_ANALOG) continue;
+
+		char value[16];
+		snprintf(value, sizeof(value), "%u", types[i].id);
+		char* label = strdup(types[i].desc);
+		char* val = strdup(value);
+		if (!label || !val) { free(label); free(val); break; }
+		// cores spell these inconsistently ("dualshock" vs "SNES Joypad")
+		if (label[0] >= 'a' && label[0] <= 'z') label[0] -= 'a' - 'A';
+
+		gamepad_labels_storage[count] = label;
+		gamepad_values_storage[count] = val;
+		count++;
+	}
+
+	if (count == 0) { // nothing usable, keep the built-in default
+		gamepad_labels_storage[0] = "Standard";
+		gamepad_values_storage[0] = "1";
+		count = 1;
+	}
+	else gamepad_owns_storage = 1;
+
+	gamepad_labels_storage[count] = NULL;
+	gamepad_values_storage[count] = NULL;
+	gamepad_count = count;
+
+	// the picker is only worth showing when there's an actual choice
+	has_custom_controllers = count > 1;
+	if (gamepad_type < 0 || gamepad_type >= count) gamepad_type = 0;
+}
+
+// Resolves the selected index to a libretro device id. Bounds-checked: the
+// index comes from a config file and used to be read straight out of the array.
+int Gamepad_device(void) {
+	int i = (gamepad_type >= 0 && gamepad_type < gamepad_count) ? gamepad_type : 0;
+	return (int)strtol(gamepad_values[i], NULL, 0);
+}
+
+// True when the selected controller reports analog sticks to the core, so the
+// frontend must NOT also digitise them into the dpad.
+int Gamepad_isAnalog(void) {
+	return (Gamepad_device() & RETRO_DEVICE_MASK) == RETRO_DEVICE_ANALOG;
+}
+
+// Selects whichever entry matches `device`, falling back to the first.
+void Gamepad_selectDevice(int device) {
+	gamepad_type = 0;
+	for (int i = 0; i < gamepad_count; i++) {
+		if (strtol(gamepad_values[i], NULL, 0) == device) { gamepad_type = i; break; }
+	}
+	core.set_controller_port_device(0, Gamepad_device());
+}
 
 // CONFIG_NONE, CONFIG_CONSOLE, CONFIG_GAME defined in minarch_internal.h
 

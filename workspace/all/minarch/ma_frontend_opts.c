@@ -278,8 +278,7 @@ static int OptionControls_optionChanged(MenuList* list, int i) {
 
 	if (has_custom_controllers) {
 		gamepad_type = item->value;
-		int device = strtol(gamepad_values[item->value], NULL, 0);
-		core.set_controller_port_device(0, device);
+		core.set_controller_port_device(0, Gamepad_device());
 	}
 	return MENU_CALLBACK_NOP;
 }

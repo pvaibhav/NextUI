@@ -512,10 +512,11 @@ typedef struct PAD_Axis {
 		int y;
 } PAD_Axis;
 typedef struct PAD_Context {
-	int is_pressed;
-	int just_pressed;
-	int just_released;
-	int just_repeated;
+	// unsigned because BTN_ID_COUNT is 32, so the top bit is in use
+	uint32_t is_pressed;
+	uint32_t just_pressed;
+	uint32_t just_released;
+	uint32_t just_repeated;
 	uint32_t repeat_at[BTN_ID_COUNT];
 	PAD_Axis laxis;
 	PAD_Axis raxis;
@@ -531,17 +532,28 @@ extern PAD_Context pad;
 #define PAD_poll PLAT_pollInput
 #define PAD_wake PLAT_shouldWake
 
-void PAD_setAnalog(int neg, int pos, int value, int repeat_at); // internal
+enum {
+	PAD_AXIS_LX,
+	PAD_AXIS_LY,
+	PAD_AXIS_RX,
+	PAD_AXIS_RY,
+};
+// Report one stick axis. Stores the raw value for RETRO_DEVICE_ANALOG and
+// digitises it into its own BTN_(R)ANALOG_* bits, so a stick direction can be
+// bound like any other input. Whether a stick ALSO acts as the dpad is the
+// consumer's call (minarch's FE_OPT_ANALOG_DPAD). Every PLAT_pollInput must
+// route axes through here rather than poking pad.laxis/raxis directly.
+void PAD_setAxis(int axis, int value, uint32_t tick);
 
 void PAD_reset(void);
 int PAD_anyJustPressed(void);
 int PAD_anyPressed(void);
 int PAD_anyJustReleased(void);
 
-int PAD_justPressed(int btn);
-int PAD_isPressed(int btn);
-int PAD_justReleased(int btn);
-int PAD_justRepeated(int btn);
+int PAD_justPressed(uint32_t btn);
+int PAD_isPressed(uint32_t btn);
+int PAD_justReleased(uint32_t btn);
+int PAD_justRepeated(uint32_t btn);
 
 int PAD_tappedMenu(uint32_t now); // special case, returns 1 on release of BTN_MENU within 250ms if BTN_PLUS/BTN_MINUS haven't been pressed
 int PAD_tappedSelect(uint32_t now); // special case, returns 1 on release of BTN_SELECT within 250ms if BTN_PLUS/BTN_MINUS haven't been pressed

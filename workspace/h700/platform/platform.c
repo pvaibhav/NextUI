@@ -118,7 +118,7 @@ static void scan_evdev_inputs(void) {
 	}
 }
 
-static void apply_button_state(int btn, int id, int pressed, uint32_t tick) {
+static void apply_button_state(uint32_t btn, int id, int pressed, uint32_t tick) {
 	if (btn == BTN_NONE || id < 0)
 		return;
 
@@ -137,7 +137,7 @@ static void apply_button_state(int btn, int id, int pressed, uint32_t tick) {
 	}
 }
 
-static int button_from_code(int code, int *id) {
+static uint32_t button_from_code(int code, int *id) {
 	     if (code == CODE_UP)       { *id = BTN_ID_DPAD_UP;    return BTN_DPAD_UP; }
 	else if (code == CODE_DOWN)     { *id = BTN_ID_DPAD_DOWN;  return BTN_DPAD_DOWN; }
 	else if (code == CODE_LEFT)     { *id = BTN_ID_DPAD_LEFT;  return BTN_DPAD_LEFT; }
@@ -169,7 +169,7 @@ static int button_from_code(int code, int *id) {
 	return BTN_NONE;
 }
 
-static int button_from_joy(int joy, int *id) {
+static uint32_t button_from_joy(int joy, int *id) {
 	     if (joy == JOY_UP)       { *id = BTN_ID_DPAD_UP;    return BTN_DPAD_UP; }
 	else if (joy == JOY_DOWN)     { *id = BTN_ID_DPAD_DOWN;  return BTN_DPAD_DOWN; }
 	else if (joy == JOY_LEFT)     { *id = BTN_ID_DPAD_LEFT;  return BTN_DPAD_LEFT; }
@@ -196,8 +196,8 @@ static int button_from_joy(int joy, int *id) {
 }
 
 static void apply_hat_axis(int neg_id, int pos_id, int value, uint32_t tick) {
-	apply_button_state(1 << neg_id, neg_id, value < 0, tick);
-	apply_button_state(1 << pos_id, pos_id, value > 0, tick);
+	apply_button_state(1u << neg_id, neg_id, value < 0, tick);
+	apply_button_state(1u << pos_id, pos_id, value > 0, tick);
 }
 
 static void detect_device(void) {
@@ -345,7 +345,7 @@ void PLAT_quitInput(void) {
 static void poll_sdl_input(uint32_t tick) {
 	SDL_Event event;
 	while (SDL_PollEvent(&event)) {
-		int btn = BTN_NONE;
+		uint32_t btn = BTN_NONE;
 		int pressed = 0;
 		int id = -1;
 
@@ -375,24 +375,10 @@ static void poll_sdl_input(uint32_t tick) {
 				id = BTN_ID_R2;
 				pressed = val > 0;
 			}
-			else if (axis == AXIS_LX) {
-				pad.laxis.x = val;
-				PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, val, tick + PAD_REPEAT_DELAY);
-				continue;
-			}
-			else if (axis == AXIS_LY) {
-				pad.laxis.y = val;
-				PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, val, tick + PAD_REPEAT_DELAY);
-				continue;
-			}
-			else if (axis == AXIS_RX) {
-				pad.raxis.x = val;
-				continue;
-			}
-			else if (axis == AXIS_RY) {
-				pad.raxis.y = val;
-				continue;
-			}
+			else if (axis == AXIS_LX) { PAD_setAxis(PAD_AXIS_LX, val, tick); continue; }
+			else if (axis == AXIS_LY) { PAD_setAxis(PAD_AXIS_LY, val, tick); continue; }
+			else if (axis == AXIS_RX) { PAD_setAxis(PAD_AXIS_RX, val, tick); continue; }
+			else if (axis == AXIS_RY) { PAD_setAxis(PAD_AXIS_RY, val, tick); continue; }
 
 			if (!pressed && btn != BTN_NONE && !(pad.is_pressed & btn))
 				btn = BTN_NONE;
@@ -423,7 +409,7 @@ static void poll_evdev_input(uint32_t tick) {
 			if (event.type != EV_KEY && event.type != EV_ABS)
 				continue;
 
-			int btn = BTN_NONE;
+			uint32_t btn = BTN_NONE;
 			int pressed = 0;
 			int id = -1;
 			int code = event.code;
@@ -444,24 +430,11 @@ static void poll_evdev_input(uint32_t tick) {
 					apply_hat_axis(BTN_ID_DPAD_LEFT, BTN_ID_DPAD_RIGHT, value, tick);
 					continue;
 				}
-				else if (code == RAW_LSX) {
-					pad.laxis.x = (value * 32767) / 4096;
-					PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, pad.laxis.x, tick + PAD_REPEAT_DELAY);
-					continue;
-				}
-				else if (code == RAW_LSY) {
-					pad.laxis.y = (value * 32767) / 4096;
-					PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, pad.laxis.y, tick + PAD_REPEAT_DELAY);
-					continue;
-				}
-				else if (code == RAW_RSX) {
-					pad.raxis.x = (value * 32767) / 4096;
-					continue;
-				}
-				else if (code == RAW_RSY) {
-					pad.raxis.y = (value * 32767) / 4096;
-					continue;
-				}
+				// evdev reports +/-4096; the shared code expects SDL's +/-32767
+				else if (code == RAW_LSX) { PAD_setAxis(PAD_AXIS_LX, (value * 32767) / 4096, tick); continue; }
+				else if (code == RAW_LSY) { PAD_setAxis(PAD_AXIS_LY, (value * 32767) / 4096, tick); continue; }
+				else if (code == RAW_RSX) { PAD_setAxis(PAD_AXIS_RX, (value * 32767) / 4096, tick); continue; }
+				else if (code == RAW_RSY) { PAD_setAxis(PAD_AXIS_RY, (value * 32767) / 4096, tick); continue; }
 			}
 
 			apply_button_state(btn, id, pressed, tick);
@@ -497,7 +470,7 @@ void PLAT_pollInput(void) {
 
 	uint32_t tick = SDL_GetTicks();
 	for (int i = 0; i < BTN_ID_COUNT; i++) {
-		int btn = 1 << i;
+		uint32_t btn = 1u << i;
 		if ((pad.is_pressed & btn) && (tick >= pad.repeat_at[i])) {
 			pad.just_repeated |= btn;
 			pad.repeat_at[i] += PAD_REPEAT_INTERVAL;

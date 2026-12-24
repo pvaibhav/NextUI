@@ -169,6 +169,20 @@ While in game:
 - `Menu` opens in game options menu, adjusting controls, scaling and what not
 - Hold `menu` and `select` at same time to open up the game switcher
 
+Analog sticks:
+
+- On devices that have them, both analog sticks act as the d-pad by default, so
+  they work in every game whether or not the emulated console had sticks
+- `Menu` > `Options` > `Frontend` > `Analog as D-Pad` changes this per game:
+  `Off`, `Left stick`, `Right stick` or `Both sticks`
+- The sticks are always reported to the emulator as real analog input as well,
+  so cores that support sticks (eg. PlayStation) still get them. If the core
+  offers a choice of controller, pick it under `Menu` > `Options` > `Controls` >
+  `Controller` — selecting an analog pad there stops the sticks doubling as the
+  d-pad, so you don't get both at once
+- Each stick direction can also be bound to any button under
+  `Menu` > `Options` > `Controls`; press `A` on the entry and move the stick
+
 Deep sleep:
 
 When the device is left idle it will enter light sleep. Light sleep turns the screen off and pulses the leds 5 times.

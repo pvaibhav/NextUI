@@ -226,6 +226,31 @@ int OptionEmulator_openMenu(MenuList* list, int index) {
 	return MENU_CALLBACK_NOP;
 }
 
+// Clicking a stick (L3/R3) almost always wobbles it, and a resting stick can
+// drift past the deadzone. Either would otherwise win the bind capture below,
+// since analog directions are ordinary bindable ids -- so binding a direction
+// takes a deliberate push, well past the deadzone the directions themselves
+// trigger at (0x4000). Note this tests isPressed, not justPressed: the press
+// edge happens as the axis crosses the deadzone, when it is nowhere near this
+// far over yet.
+#define BIND_AXIS_THRESHOLD 24000 // full deflection is ~30000
+
+static int bind_candidate(int local) {
+	int axis;
+	switch (local) {
+		case BTN_ID_ANALOG_UP:     axis = -pad.laxis.y; break;
+		case BTN_ID_ANALOG_DOWN:   axis =  pad.laxis.y; break;
+		case BTN_ID_ANALOG_LEFT:   axis = -pad.laxis.x; break;
+		case BTN_ID_ANALOG_RIGHT:  axis =  pad.laxis.x; break;
+		case BTN_ID_RANALOG_UP:    axis = -pad.raxis.y; break;
+		case BTN_ID_RANALOG_DOWN:  axis =  pad.raxis.y; break;
+		case BTN_ID_RANALOG_LEFT:  axis = -pad.raxis.x; break;
+		case BTN_ID_RANALOG_RIGHT: axis =  pad.raxis.x; break;
+		default: return PAD_justPressed(1u << local); // ordinary button
+	}
+	return PAD_isPressed(1u << local) && axis >= BIND_AXIS_THRESHOLD;
+}
+
 static int OptionControls_bind(MenuList* list, int i) {
 	MenuItem* item = &list->items[i];
 	if (item->values!=button_labels) {
@@ -240,9 +265,12 @@ static int OptionControls_bind(MenuList* list, int i) {
 		GFX_startFrame();
 		PAD_poll();
 
-		// NOTE: off by one because of the initial NONE value
-		for (int id=0; id<=LOCAL_BUTTON_COUNT; id++) {
-			if (PAD_justPressed(1 << (id-1))) {
+		// NOTE: off by one because of the initial NONE value, so start at 1 --
+		// id 0 is NONE and would shift by -1. Ascending order matters: real
+		// buttons are ids 0-17 and the analog directions 18-25, so a physical
+		// press in the same frame always beats a stick.
+		for (int id=1; id<=LOCAL_BUTTON_COUNT; id++) {
+			if (bind_candidate(id-1)) {
 				item->value = id;
 				button->local = id - 1;
 				if (PAD_isPressed(BTN_MENU)) {
@@ -276,8 +304,7 @@ static int OptionControls_optionChanged(MenuList* list, int i) {
 
 	if (has_custom_controllers) {
 		gamepad_type = item->value;
-		int device = strtol(gamepad_values[item->value], NULL, 0);
-		core.set_controller_port_device(0, device);
+		core.set_controller_port_device(0, Gamepad_device());
 	}
 	return MENU_CALLBACK_NOP;
 }
@@ -354,9 +381,12 @@ static int OptionShortcuts_bind(MenuList* list, int i) {
 		GFX_startFrame();
 		PAD_poll();
 
-		// NOTE: off by one because of the initial NONE value
-		for (int id=0; id<=LOCAL_BUTTON_COUNT; id++) {
-			if (PAD_justPressed(1 << (id-1))) {
+		// NOTE: off by one because of the initial NONE value, so start at 1 --
+		// id 0 is NONE and would shift by -1. Ascending order matters: real
+		// buttons are ids 0-17 and the analog directions 18-25, so a physical
+		// press in the same frame always beats a stick.
+		for (int id=1; id<=LOCAL_BUTTON_COUNT; id++) {
+			if (bind_candidate(id-1)) {
 				item->value = id;
 				button->local = id - 1;
 				if (PAD_isPressed(BTN_MENU)) {

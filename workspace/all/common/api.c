@@ -3524,11 +3524,11 @@ FALLBACK_IMPLEMENTATION int PLAT_lidChanged(int *state) { return 0; }
 PAD_Context pad;
 
 #define AXIS_DEADZONE 0x4000
-void PAD_setAnalog(int neg_id, int pos_id, int value, int repeat_at)
+static void PAD_setAnalog(int neg_id, int pos_id, int value, int repeat_at)
 {
 	// LOG_info("neg %i pos %i value %i\n", neg_id, pos_id, value);
-	int neg = 1 << neg_id;
-	int pos = 1 << pos_id;
+	uint32_t neg = 1u << neg_id;
+	uint32_t pos = 1u << pos_id;
 	if (value > AXIS_DEADZONE)
 	{ // pressing
 		if (!(pad.is_pressed & pos))
@@ -3580,6 +3580,33 @@ void PAD_setAnalog(int neg_id, int pos_id, int value, int repeat_at)
 	}
 }
 
+// both sticks are always digitised into their own button bits so they can be
+// bound like any other input; whether a stick ALSO acts as the dpad is decided
+// by the consumer (minarch's FE_OPT_ANALOG_DPAD). the raw values are kept
+// either way for RETRO_DEVICE_ANALOG.
+void PAD_setAxis(int axis, int value, uint32_t tick)
+{
+	switch (axis)
+	{
+		case PAD_AXIS_LX:
+			pad.laxis.x = value;
+			PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, value, tick + PAD_REPEAT_DELAY);
+			break;
+		case PAD_AXIS_LY:
+			pad.laxis.y = value;
+			PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, value, tick + PAD_REPEAT_DELAY);
+			break;
+		case PAD_AXIS_RX:
+			pad.raxis.x = value;
+			PAD_setAnalog(BTN_ID_RANALOG_LEFT, BTN_ID_RANALOG_RIGHT, value, tick + PAD_REPEAT_DELAY);
+			break;
+		case PAD_AXIS_RY:
+			pad.raxis.y = value;
+			PAD_setAnalog(BTN_ID_RANALOG_UP, BTN_ID_RANALOG_DOWN, value, tick + PAD_REPEAT_DELAY);
+			break;
+	}
+}
+
 void PAD_reset(void)
 {
 	// LOG_info("PAD_reset");
@@ -3598,7 +3625,7 @@ FALLBACK_IMPLEMENTATION void PLAT_pollInput(void)
 	uint32_t tick = SDL_GetTicks();
 	for (int i = 0; i < BTN_ID_COUNT; i++)
 	{
-		int btn = 1 << i;
+		uint32_t btn = 1u << i;
 		if ((pad.is_pressed & btn) && (tick >= pad.repeat_at[i]))
 		{
 			pad.just_repeated |= btn; // set
@@ -3610,7 +3637,7 @@ FALLBACK_IMPLEMENTATION void PLAT_pollInput(void)
 	SDL_Event event;
 	while (SDL_PollEvent(&event))
 	{
-		int btn = BTN_NONE;
+		uint32_t btn = BTN_NONE;
 		int pressed = 0; // 0=up,1=down
 		int id = -1;
 		if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)
@@ -3973,19 +4000,13 @@ FALLBACK_IMPLEMENTATION void PLAT_pollInput(void)
 			}
 
 			else if (axis == AXIS_LX)
-			{
-				pad.laxis.x = val;
-				PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, val, tick + PAD_REPEAT_DELAY);
-			}
+				PAD_setAxis(PAD_AXIS_LX, val, tick);
 			else if (axis == AXIS_LY)
-			{
-				pad.laxis.y = val;
-				PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, val, tick + PAD_REPEAT_DELAY);
-			}
+				PAD_setAxis(PAD_AXIS_LY, val, tick);
 			else if (axis == AXIS_RX)
-				pad.raxis.x = val;
+				PAD_setAxis(PAD_AXIS_RX, val, tick);
 			else if (axis == AXIS_RY)
-				pad.raxis.y = val;
+				PAD_setAxis(PAD_AXIS_RY, val, tick);
 
 			// axis will fire off what looks like a release
 			// before the first press but you can't release
@@ -4115,10 +4136,10 @@ int PAD_anyJustPressed(void) { return pad.just_pressed != BTN_NONE; }
 int PAD_anyPressed(void) { return pad.is_pressed != BTN_NONE; }
 int PAD_anyJustReleased(void) { return pad.just_released != BTN_NONE; }
 
-int PAD_justPressed(int btn) { return pad.just_pressed & btn; }
-int PAD_isPressed(int btn) { return pad.is_pressed & btn; }
-int PAD_justReleased(int btn) { return pad.just_released & btn; }
-int PAD_justRepeated(int btn) { return pad.just_repeated & btn; }
+int PAD_justPressed(uint32_t btn) { return (pad.just_pressed & btn) != 0; }
+int PAD_isPressed(uint32_t btn) { return (pad.is_pressed & btn) != 0; }
+int PAD_justReleased(uint32_t btn) { return (pad.just_released & btn) != 0; }
+int PAD_justRepeated(uint32_t btn) { return (pad.just_repeated & btn) != 0; }
 
 int PAD_tappedBtn(int btn, uint32_t now)
 {

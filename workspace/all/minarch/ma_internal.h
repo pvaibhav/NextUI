@@ -136,7 +136,9 @@ extern int rewind_init_ready;
    Moved from minarch.c so the input module can access them.
    ----------------------------------------------------------------------- */
 
-#define LOCAL_BUTTON_COUNT 18 // depends on device
+// every BTN_ID_ from 0 up to (but excluding) this is user-bindable; must match
+// the contiguous bindable run in defines.h, which ends at BTN_ID_RANALOG_RIGHT
+#define LOCAL_BUTTON_COUNT 26
 #define RETRO_BUTTON_COUNT 16 // allow L3/R3 to be remapped by user if desired, eg. Virtual Boy uses extra buttons for right d-pad
 
 typedef struct ButtonMapping {
@@ -201,6 +203,17 @@ extern ButtonMapping core_button_mapping[];
 extern int gamepad_type;
 extern int last_rewind_pressed;
 
+// which analog sticks ALSO act as the dpad in game, i.e. RetroArch's
+// "Analog to Digital Type". the stick's own BTN_(R)ANALOG_* bits are always
+// produced regardless, so they stay bindable on their own.
+enum {
+	ANALOG_DPAD_OFF = 0,
+	ANALOG_DPAD_LEFT,
+	ANALOG_DPAD_RIGHT,
+	ANALOG_DPAD_BOTH,
+};
+extern int analog_dpad;
+
 void Config_syncFrontend(char* key, int value);
 
 // Special per-game hooks (defined in minarch.c)
@@ -221,6 +234,7 @@ enum {
 	FE_OPT_SHARPNESS,
 	FE_OPT_SYNC_REFERENCE,
 	FE_OPT_OVERCLOCK,
+	FE_OPT_ANALOG_DPAD,
 	FE_OPT_DEBUG,
 	FE_OPT_MAXFF,
 	FE_OPT_FF_AUDIO,
@@ -269,11 +283,17 @@ struct Cheats; // forward declaration for Core_applyCheats
 
 // Label arrays
 extern char* button_labels[];
-extern char* gamepad_labels[];
-extern char* gamepad_values[];
+extern char** gamepad_labels; // filled from the core's SET_CONTROLLER_INFO
+extern char** gamepad_values;
+extern int gamepad_count;
 extern char* onoff_labels[];
 extern char* sync_ref_labels[];
 extern int has_custom_controllers;
+
+void Gamepad_setTypes(const struct retro_controller_description* types, unsigned num_types);
+int Gamepad_device(void);      // libretro device id for the current selection
+int Gamepad_isAnalog(void);    // selection reports sticks to the core
+void Gamepad_selectDevice(int device);
 
 // Shader option indices
 enum {

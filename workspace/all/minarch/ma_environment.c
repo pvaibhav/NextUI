@@ -180,18 +180,9 @@ bool environment_callback(unsigned cmd, void *data) { // copied from picoarch in
 	case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO: { /* 35 */
 		// LOG_info("RETRO_ENVIRONMENT_SET_CONTROLLER_INFO\n");
 		const struct retro_controller_info *infos = (const struct retro_controller_info *)data;
-		if (infos) {
-			// TODO: store to gamepad_values/gamepad_labels for gamepad_device
-			const struct retro_controller_info *info = &infos[0];
-			for (int i=0; i<info->num_types; i++) {
-				const struct retro_controller_description *type = &info->types[i];
-				if (exactMatch((char*)type->desc,"dualshock")) { // currently only enabled for PlayStation
-					has_custom_controllers = 1;
-					break;
-				}
-				// printf("\t%i: %s\n", type->id, type->desc);
-			}
-		}
+		// port 0 only; NextUI is a single-player frontend
+		if (infos && infos[0].types && infos[0].num_types)
+			Gamepad_setTypes(infos[0].types, infos[0].num_types);
 		fflush(stdout);
 		return false; // TODO: tmp
 		break;

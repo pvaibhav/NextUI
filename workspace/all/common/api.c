@@ -916,6 +916,18 @@ static void LEDS_unlock(int old_cancel)
 }
 
 void GFX_setAmbientColor(const void *data, unsigned width, unsigned height, size_t pitch, int is_rgb565, int mode)
+// last-resort bounds check: this file is platform agnostic and MAX_LIGHTS varies
+// (2 on h700, 5 on tg5040), so never assume a slot exists. Callers additionally
+// gate on LEDS_getCount(), which is what the *device* actually has -- that is
+// the stricter test, since LEDS_getCount() is itself clamped to MAX_LIGHTS.
+static void GFX_setAmbientLight(int index, uint32_t color)
+{
+	if (index < 0 || index >= MAX_LIGHTS)
+		return;
+
+	lightsAmbient[index].color1 = color;
+	lightsAmbient[index].effect = 4;
+}
 {
 	if (mode == 0)
 		return;
@@ -939,24 +951,19 @@ void GFX_setAmbientColor(const void *data, unsigned width, unsigned height, size
 
 	if ((mode == 1 || mode == 2 || mode == 5) && count > 2)
 	{
-		(lightsAmbient)[2].color1 = dominant_color;
-		(lightsAmbient)[2].effect = 4;
+		GFX_setAmbientLight(2, dominant_color); // topbar / logo
 	}
 	if (mode == 1 || mode == 3)
 	{
-		if (count > 0) {
-			(lightsAmbient)[0].color1 = dominant_color;
-			(lightsAmbient)[0].effect = 4;
-		}
-		if (count > 1) {
-			(lightsAmbient)[1].color1 = dominant_color;
-			(lightsAmbient)[1].effect = 4;
-		}
+		if (count > 0) GFX_setAmbientLight(0, dominant_color); // fn1 / joystick l
+		if (count > 1) GFX_setAmbientLight(1, dominant_color); // fn2 / joystick r
 	}
-	if ((mode == 1 || mode == 4 || mode == 5) && count > 3)
+	if (mode == 1 || mode == 4 || mode == 5)
 	{
-		(lightsAmbient)[3].color1 = dominant_color;
-		(lightsAmbient)[3].effect = 4;
+		// brick: triggers, brick pro: joysticks
+		if (count > 3) GFX_setAmbientLight(3, dominant_color);
+		// brick pro only: triggers, so it needs its own count check
+		if (count > 4) GFX_setAmbientLight(4, dominant_color);
 	}
 
 	LEDS_unlock(old_cancel);

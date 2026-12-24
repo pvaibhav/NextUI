@@ -1,14 +1,11 @@
-# v6.15.0-pvaibhav.7
+# v6.15.0-pvaibhav.8
 
-This release speeds up boot, game launches, and menu exits across all supported handhelds, keeps shader caches across reboots, and improves battery life and startup reliability.
+Games launch faster, and Minarch spends less time moving frames to the GPU, running shaders, and handling rewind and audio.
 
-- **Snappier boot, game launches, and exits.** Cut out major startup and teardown delays. Based on the individual fixes measured on TrimUI Brick / Smart Pro, that removes roughly **425–450 ms** from launching a game and **350–380 ms** from exiting back to the menu—plus faster menu startup and no more 100 ms fan-service restart pause on the TrimUI Smart Pro S.
-- **Shaders stay cached across reboots.** Saved shaders are kept between boots and reused straight away instead of being wiped and recompiled every time.
-- **Safer SD card swapping between devices.** Shader caches are now kept separate per device and graphics driver, so moving an SD card between different handhelds (or updating) won't cause clashes or slowdowns.
-- **Better battery life in Paks and standalone apps.** Paks that don't pick their own CPU mode now stay in balanced/auto mode instead of running flat out the whole time. Emulators still boost while loading, and normal auto scaling returns when you head back to the menu.
-- **More reliable controls and audio at startup.** Fixed startup race conditions affecting button detection (including controllers that initialize late), audio setup, and shared volume/brightness/settings state.
-- **Less wear on SD cards and internal storage.** Stopped rewriting unchanged settings, flushing the whole filesystem, and re-applying timezone config on every launch.
-- **Fixed GPU temperature reading on TrimUI Brick, Brick Pro, and Smart Pro.** Now reads from the correct temperature sensor.
+- **Faster game launches.** Skipping redundant screen clears brought the first game frame up **73 ms sooner** on a TrimUI Brick Pro with SUPA and **50 ms sooner** on an Anbernic RG28XX with mGBA. [#95](https://github.com/pvaibhav/NextUI/pull/95)
+- **Lower GPU usage with compatible shaders.** Minarch can draw the last shader pass directly to the screen. GPU usage fell from **30.8% to 21.8%** on a Brick Pro with the authentic-dmg shaders and an overlay, and from **54.8% to 52.0%** on an RG28XX with pixellate and lcd3x. [#97](https://github.com/pvaibhav/NextUI/pull/97)
+- **Faster video uploads.** Minarch avoids a slow colour conversion on PowerVR GPUs and skips a CPU copy for compatible frames on OpenGL ES 3. In Aladdin on SUPA, copying and uploading each frame on the TrimUI Brick Pro took **1.24 ms**, down from **3.55 ms** with CPU speed set to Auto. [#96](https://github.com/pvaibhav/NextUI/pull/96)
+- **Less memory reserved during gameplay.** Minarch now allocates the fade-in buffer only during launch, removing a permanent **8.3 MB** reservation. It also decodes rewind states in place, reduces audio mixing overhead, and refreshes CPU stats in the debug display twice a second. [#94](https://github.com/pvaibhav/NextUI/pull/94)
 
 On an existing fork install, open **Updater (pvaibhav)** and choose **Quick Update**. Choose **Full Update** if you also want to install Extras.
 

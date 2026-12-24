@@ -268,7 +268,11 @@ void Input_init(const struct retro_input_descriptor *vars) {
 	puts("---------------------------------");
 
 	const char* core_button_names[RETRO_BUTTON_COUNT] = {0};
-	int present[RETRO_BUTTON_COUNT];
+	// must be zeroed: only ids the core advertises get set below, and every
+	// other entry is then read by the `!present[...]` test that decides whether
+	// a control is hidden. Uninitialised, whether eg. L3/R3 appear in the
+	// Controls menu depends on stack garbage, and can change on a relink.
+	int present[RETRO_BUTTON_COUNT] = {0};
 	int core_mapped = 0;
 	if (vars) {
 		core_mapped = 1;

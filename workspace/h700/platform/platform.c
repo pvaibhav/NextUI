@@ -195,17 +195,6 @@ static uint32_t button_from_joy(int joy, int *id) {
 	return BTN_NONE;
 }
 
-// h700 has its own PLAT_pollInput, so it has to honour the analog-as-dpad mode
-// itself -- the fallback implementation in api.c never runs here.
-static void digitise_stick(int is_right, int neg_id, int pos_id, int value, uint32_t tick) {
-	int mode = PAD_getAnalogDpadMode();
-	int on = is_right
-		? (mode == ANALOG_DPAD_RIGHT || mode == ANALOG_DPAD_BOTH)
-		: (mode == ANALOG_DPAD_LEFT  || mode == ANALOG_DPAD_BOTH);
-	if (on)
-		PAD_setAnalog(neg_id, pos_id, value, tick + PAD_REPEAT_DELAY);
-}
-
 static void apply_hat_axis(int neg_id, int pos_id, int value, uint32_t tick) {
 	apply_button_state(1u << neg_id, neg_id, value < 0, tick);
 	apply_button_state(1u << pos_id, pos_id, value > 0, tick);
@@ -386,26 +375,10 @@ static void poll_sdl_input(uint32_t tick) {
 				id = BTN_ID_R2;
 				pressed = val > 0;
 			}
-			else if (axis == AXIS_LX) {
-				pad.laxis.x = val;
-				digitise_stick(0, BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, val, tick);
-				continue;
-			}
-			else if (axis == AXIS_LY) {
-				pad.laxis.y = val;
-				digitise_stick(0, BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, val, tick);
-				continue;
-			}
-			else if (axis == AXIS_RX) {
-				pad.raxis.x = val;
-				digitise_stick(1, BTN_ID_RANALOG_LEFT, BTN_ID_RANALOG_RIGHT, val, tick);
-				continue;
-			}
-			else if (axis == AXIS_RY) {
-				pad.raxis.y = val;
-				digitise_stick(1, BTN_ID_RANALOG_UP, BTN_ID_RANALOG_DOWN, val, tick);
-				continue;
-			}
+			else if (axis == AXIS_LX) { PAD_setAxis(PAD_AXIS_LX, val, tick); continue; }
+			else if (axis == AXIS_LY) { PAD_setAxis(PAD_AXIS_LY, val, tick); continue; }
+			else if (axis == AXIS_RX) { PAD_setAxis(PAD_AXIS_RX, val, tick); continue; }
+			else if (axis == AXIS_RY) { PAD_setAxis(PAD_AXIS_RY, val, tick); continue; }
 
 			if (!pressed && btn != BTN_NONE && !(pad.is_pressed & btn))
 				btn = BTN_NONE;
@@ -457,26 +430,11 @@ static void poll_evdev_input(uint32_t tick) {
 					apply_hat_axis(BTN_ID_DPAD_LEFT, BTN_ID_DPAD_RIGHT, value, tick);
 					continue;
 				}
-				else if (code == RAW_LSX) {
-					pad.laxis.x = (value * 32767) / 4096;
-					digitise_stick(0, BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, pad.laxis.x, tick);
-					continue;
-				}
-				else if (code == RAW_LSY) {
-					pad.laxis.y = (value * 32767) / 4096;
-					digitise_stick(0, BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, pad.laxis.y, tick);
-					continue;
-				}
-				else if (code == RAW_RSX) {
-					pad.raxis.x = (value * 32767) / 4096;
-					digitise_stick(1, BTN_ID_RANALOG_LEFT, BTN_ID_RANALOG_RIGHT, pad.raxis.x, tick);
-					continue;
-				}
-				else if (code == RAW_RSY) {
-					pad.raxis.y = (value * 32767) / 4096;
-					digitise_stick(1, BTN_ID_RANALOG_UP, BTN_ID_RANALOG_DOWN, pad.raxis.y, tick);
-					continue;
-				}
+				// evdev reports +/-4096; the shared code expects SDL's +/-32767
+				else if (code == RAW_LSX) { PAD_setAxis(PAD_AXIS_LX, (value * 32767) / 4096, tick); continue; }
+				else if (code == RAW_LSY) { PAD_setAxis(PAD_AXIS_LY, (value * 32767) / 4096, tick); continue; }
+				else if (code == RAW_RSX) { PAD_setAxis(PAD_AXIS_RX, (value * 32767) / 4096, tick); continue; }
+				else if (code == RAW_RSY) { PAD_setAxis(PAD_AXIS_RY, (value * 32767) / 4096, tick); continue; }
 			}
 
 			apply_button_state(btn, id, pressed, tick);

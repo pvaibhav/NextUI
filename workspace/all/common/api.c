@@ -3524,7 +3524,7 @@ FALLBACK_IMPLEMENTATION int PLAT_lidChanged(int *state) { return 0; }
 PAD_Context pad;
 
 #define AXIS_DEADZONE 0x4000
-void PAD_setAnalog(int neg_id, int pos_id, int value, int repeat_at)
+static void PAD_setAnalog(int neg_id, int pos_id, int value, int repeat_at)
 {
 	// LOG_info("neg %i pos %i value %i\n", neg_id, pos_id, value);
 	uint32_t neg = 1u << neg_id;
@@ -3600,9 +3600,44 @@ void PAD_setAnalogDpadMode(int mode)
 		BTN_RANALOG_UP | BTN_RANALOG_DOWN | BTN_RANALOG_LEFT | BTN_RANALOG_RIGHT);
 }
 
-int PAD_getAnalogDpadMode(void)
+void PAD_setAxis(int axis, int value, uint32_t tick)
 {
-	return analog_dpad_mode;
+	int as_dpad;
+	switch (axis)
+	{
+		case PAD_AXIS_LX:
+		case PAD_AXIS_LY:
+			as_dpad = (analog_dpad_mode == ANALOG_DPAD_LEFT || analog_dpad_mode == ANALOG_DPAD_BOTH);
+			break;
+		case PAD_AXIS_RX:
+		case PAD_AXIS_RY:
+			as_dpad = (analog_dpad_mode == ANALOG_DPAD_RIGHT || analog_dpad_mode == ANALOG_DPAD_BOTH);
+			break;
+		default:
+			return;
+	}
+
+	// the raw value is always stored: minarch hands it to cores as
+	// RETRO_DEVICE_ANALOG whether or not the stick also acts as the dpad
+	switch (axis)
+	{
+		case PAD_AXIS_LX:
+			pad.laxis.x = value;
+			if (as_dpad) PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, value, tick + PAD_REPEAT_DELAY);
+			break;
+		case PAD_AXIS_LY:
+			pad.laxis.y = value;
+			if (as_dpad) PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, value, tick + PAD_REPEAT_DELAY);
+			break;
+		case PAD_AXIS_RX:
+			pad.raxis.x = value;
+			if (as_dpad) PAD_setAnalog(BTN_ID_RANALOG_LEFT, BTN_ID_RANALOG_RIGHT, value, tick + PAD_REPEAT_DELAY);
+			break;
+		case PAD_AXIS_RY:
+			pad.raxis.y = value;
+			if (as_dpad) PAD_setAnalog(BTN_ID_RANALOG_UP, BTN_ID_RANALOG_DOWN, value, tick + PAD_REPEAT_DELAY);
+			break;
+	}
 }
 
 void PAD_reset(void)
@@ -3997,32 +4032,14 @@ FALLBACK_IMPLEMENTATION void PLAT_pollInput(void)
 				pressed = val > 0;
 			}
 
-			// the raw values are always kept: minarch hands them to cores as
-			// RETRO_DEVICE_ANALOG regardless of the dpad digitising below
 			else if (axis == AXIS_LX)
-			{
-				pad.laxis.x = val;
-				if (analog_dpad_mode == ANALOG_DPAD_LEFT || analog_dpad_mode == ANALOG_DPAD_BOTH)
-					PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, val, tick + PAD_REPEAT_DELAY);
-			}
+				PAD_setAxis(PAD_AXIS_LX, val, tick);
 			else if (axis == AXIS_LY)
-			{
-				pad.laxis.y = val;
-				if (analog_dpad_mode == ANALOG_DPAD_LEFT || analog_dpad_mode == ANALOG_DPAD_BOTH)
-					PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, val, tick + PAD_REPEAT_DELAY);
-			}
+				PAD_setAxis(PAD_AXIS_LY, val, tick);
 			else if (axis == AXIS_RX)
-			{
-				pad.raxis.x = val;
-				if (analog_dpad_mode == ANALOG_DPAD_RIGHT || analog_dpad_mode == ANALOG_DPAD_BOTH)
-					PAD_setAnalog(BTN_ID_RANALOG_LEFT, BTN_ID_RANALOG_RIGHT, val, tick + PAD_REPEAT_DELAY);
-			}
+				PAD_setAxis(PAD_AXIS_RX, val, tick);
 			else if (axis == AXIS_RY)
-			{
-				pad.raxis.y = val;
-				if (analog_dpad_mode == ANALOG_DPAD_RIGHT || analog_dpad_mode == ANALOG_DPAD_BOTH)
-					PAD_setAnalog(BTN_ID_RANALOG_UP, BTN_ID_RANALOG_DOWN, val, tick + PAD_REPEAT_DELAY);
-			}
+				PAD_setAxis(PAD_AXIS_RY, val, tick);
 
 			// axis will fire off what looks like a release
 			// before the first press but you can't release

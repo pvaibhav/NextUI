@@ -532,8 +532,6 @@ extern PAD_Context pad;
 #define PAD_poll PLAT_pollInput
 #define PAD_wake PLAT_shouldWake
 
-void PAD_setAnalog(int neg, int pos, int value, int repeat_at); // internal
-
 // which analog sticks are digitised into the BTN_(R)ANALOG_* bits that BTN_UP
 // and friends alias. equivalent to RetroArch's "Analog to Digital Type".
 enum {
@@ -543,9 +541,18 @@ enum {
 	ANALOG_DPAD_BOTH,
 };
 void PAD_setAnalogDpadMode(int mode);
-// platforms with their own PLAT_pollInput need this to gate their own
-// axis digitising the same way the fallback implementation does
-int PAD_getAnalogDpadMode(void);
+
+enum {
+	PAD_AXIS_LX,
+	PAD_AXIS_LY,
+	PAD_AXIS_RX,
+	PAD_AXIS_RY,
+};
+// Report one stick axis. Stores the raw value for RETRO_DEVICE_ANALOG and, when
+// the dpad mode says that stick counts, digitises it into its BTN_(R)ANALOG_*
+// bits. Every PLAT_pollInput must route axes through here rather than poking
+// pad.laxis/raxis directly, so the mode is honoured on every platform.
+void PAD_setAxis(int axis, int value, uint32_t tick);
 
 void PAD_reset(void);
 int PAD_anyJustPressed(void);

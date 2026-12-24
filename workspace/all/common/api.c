@@ -960,10 +960,13 @@ static void GFX_setAmbientLight(int index, uint32_t color)
 	}
 	if (mode == 1 || mode == 4 || mode == 5)
 	{
-		// brick: triggers, brick pro: joysticks
+		// Slot 3 is the trigger zone on both Brick models.
 		if (count > 3) GFX_setAmbientLight(3, dominant_color);
-		// brick pro only: triggers, so it needs its own count check
-		if (count > 4) GFX_setAmbientLight(4, dominant_color);
+	}
+	if (mode == 1 && count > 4)
+	{
+		// Brick Pro's joystick rings are slot 4; All includes them.
+		GFX_setAmbientLight(4, dominant_color);
 	}
 
 	LEDS_unlock(old_cancel);

@@ -132,6 +132,10 @@ void Config_syncFrontend(char* key, int value) {
 		overclock = value;
 		i = FE_OPT_OVERCLOCK;
 	}
+	else if (exactMatch(key,config.frontend.options[FE_OPT_ANALOG_DPAD].key)) {
+		PAD_setAnalogDpadMode(value);
+		i = FE_OPT_ANALOG_DPAD;
+	}
 	else if (exactMatch(key,config.frontend.options[FE_OPT_DEBUG].key)) {
         int prev_show_debug = show_debug;
         show_debug = value;
@@ -1013,6 +1017,15 @@ static char* ambient_labels[] = {
 	NULL
 };
 
+// order must match the ANALOG_DPAD_* enum in api.h
+static char* analog_dpad_labels[] = {
+	"Off",
+	"Left stick",
+	"Right stick",
+	"Both sticks",
+	NULL
+};
+
 static char* effect_labels[] = {
 	"None",
 	"Line",
@@ -1458,6 +1471,16 @@ struct Config config = {
 				.count = 3,
 				.values = overclock_labels,
 				.labels = overclock_labels,
+			},
+			[FE_OPT_ANALOG_DPAD] = {
+				.key	= "minarch_analog_dpad",
+				.name	= "Analog as D-Pad",
+				.desc	= "Which analog sticks also act as the d-pad.\nTurn off to use a stick only as an analog stick.",
+				.default_value = ANALOG_DPAD_BOTH,
+				.value = ANALOG_DPAD_BOTH,
+				.count = 4,
+				.values = analog_dpad_labels,
+				.labels = analog_dpad_labels,
 			},
 			[FE_OPT_DEBUG] = {
 				.key	= "minarch_debug_hud",

@@ -195,7 +195,12 @@ enum {
 
 	BTN_ID_HOME,
 
-	BTN_ID_COUNT,
+	BTN_ID_RANALOG_UP,
+	BTN_ID_RANALOG_DOWN,
+	BTN_ID_RANALOG_LEFT,
+	BTN_ID_RANALOG_RIGHT,
+
+	BTN_ID_COUNT, // must stay <= 32, pad state is a uint32_t bitmask
 };
 enum {
 	BTN_NONE		= 0,
@@ -228,12 +233,22 @@ enum {
 	BTN_ANALOG_LEFT	= 1 << BTN_ID_ANALOG_LEFT,
 	BTN_ANALOG_RIGHT= 1 << BTN_ID_ANALOG_RIGHT,
 	BTN_HOME		= 1 << BTN_ID_HOME,
-	
-	BTN_UP 		= BTN_DPAD_UP | BTN_ANALOG_UP,
-	BTN_DOWN 	= BTN_DPAD_DOWN | BTN_ANALOG_DOWN,
-	BTN_LEFT	= BTN_DPAD_LEFT | BTN_ANALOG_LEFT,
-	BTN_RIGHT	= BTN_DPAD_RIGHT | BTN_ANALOG_RIGHT,
 };
+
+// the right stick lands on bits 28-31, and bit 31 isn't representable as an
+// `int` enumerator, so these (and the aliases that OR them in) have to be
+// unsigned macros rather than enum members
+#define BTN_RANALOG_UP		(1u << BTN_ID_RANALOG_UP)
+#define BTN_RANALOG_DOWN	(1u << BTN_ID_RANALOG_DOWN)
+#define BTN_RANALOG_LEFT	(1u << BTN_ID_RANALOG_LEFT)
+#define BTN_RANALOG_RIGHT	(1u << BTN_ID_RANALOG_RIGHT)
+
+// both sticks can drive the dpad aliases; whether they actually produce these
+// bits is decided at poll time, see PAD_setAnalogDpadMode()
+#define BTN_UP 		(BTN_DPAD_UP | BTN_ANALOG_UP | BTN_RANALOG_UP)
+#define BTN_DOWN 	(BTN_DPAD_DOWN | BTN_ANALOG_DOWN | BTN_RANALOG_DOWN)
+#define BTN_LEFT	(BTN_DPAD_LEFT | BTN_ANALOG_LEFT | BTN_RANALOG_LEFT)
+#define BTN_RIGHT	(BTN_DPAD_RIGHT | BTN_ANALOG_RIGHT | BTN_RANALOG_RIGHT)
 #endif
 
 #endif

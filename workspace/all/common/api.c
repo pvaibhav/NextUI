@@ -3527,8 +3527,8 @@ PAD_Context pad;
 void PAD_setAnalog(int neg_id, int pos_id, int value, int repeat_at)
 {
 	// LOG_info("neg %i pos %i value %i\n", neg_id, pos_id, value);
-	int neg = 1 << neg_id;
-	int pos = 1 << pos_id;
+	uint32_t neg = 1u << neg_id;
+	uint32_t pos = 1u << pos_id;
 	if (value > AXIS_DEADZONE)
 	{ // pressing
 		if (!(pad.is_pressed & pos))
@@ -3580,6 +3580,26 @@ void PAD_setAnalog(int neg_id, int pos_id, int value, int repeat_at)
 	}
 }
 
+// default to both sticks so the right stick isn't dead out of the box; minarch
+// overrides this per game from FE_OPT_ANALOG_DPAD. the launcher and minarch are
+// separate processes, so this doesn't need resetting between them.
+static int analog_dpad_mode = ANALOG_DPAD_BOTH;
+void PAD_setAnalogDpadMode(int mode)
+{
+	if (mode < ANALOG_DPAD_OFF || mode > ANALOG_DPAD_BOTH)
+		return;
+
+	if (mode == analog_dpad_mode)
+		return;
+
+	analog_dpad_mode = mode;
+
+	// a stick we just stopped digitising may be holding a direction down, and
+	// axes only report on change, so nothing would ever release it
+	pad.is_pressed &= ~(BTN_ANALOG_UP | BTN_ANALOG_DOWN | BTN_ANALOG_LEFT | BTN_ANALOG_RIGHT |
+		BTN_RANALOG_UP | BTN_RANALOG_DOWN | BTN_RANALOG_LEFT | BTN_RANALOG_RIGHT);
+}
+
 void PAD_reset(void)
 {
 	// LOG_info("PAD_reset");
@@ -3598,7 +3618,7 @@ FALLBACK_IMPLEMENTATION void PLAT_pollInput(void)
 	uint32_t tick = SDL_GetTicks();
 	for (int i = 0; i < BTN_ID_COUNT; i++)
 	{
-		int btn = 1 << i;
+		uint32_t btn = 1u << i;
 		if ((pad.is_pressed & btn) && (tick >= pad.repeat_at[i]))
 		{
 			pad.just_repeated |= btn; // set
@@ -3610,7 +3630,7 @@ FALLBACK_IMPLEMENTATION void PLAT_pollInput(void)
 	SDL_Event event;
 	while (SDL_PollEvent(&event))
 	{
-		int btn = BTN_NONE;
+		uint32_t btn = BTN_NONE;
 		int pressed = 0; // 0=up,1=down
 		int id = -1;
 		if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)
@@ -3972,20 +3992,32 @@ FALLBACK_IMPLEMENTATION void PLAT_pollInput(void)
 				pressed = val > 0;
 			}
 
+			// the raw values are always kept: minarch hands them to cores as
+			// RETRO_DEVICE_ANALOG regardless of the dpad digitising below
 			else if (axis == AXIS_LX)
 			{
 				pad.laxis.x = val;
-				PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, val, tick + PAD_REPEAT_DELAY);
+				if (analog_dpad_mode == ANALOG_DPAD_LEFT || analog_dpad_mode == ANALOG_DPAD_BOTH)
+					PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, val, tick + PAD_REPEAT_DELAY);
 			}
 			else if (axis == AXIS_LY)
 			{
 				pad.laxis.y = val;
-				PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, val, tick + PAD_REPEAT_DELAY);
+				if (analog_dpad_mode == ANALOG_DPAD_LEFT || analog_dpad_mode == ANALOG_DPAD_BOTH)
+					PAD_setAnalog(BTN_ID_ANALOG_UP, BTN_ID_ANALOG_DOWN, val, tick + PAD_REPEAT_DELAY);
 			}
 			else if (axis == AXIS_RX)
+			{
 				pad.raxis.x = val;
+				if (analog_dpad_mode == ANALOG_DPAD_RIGHT || analog_dpad_mode == ANALOG_DPAD_BOTH)
+					PAD_setAnalog(BTN_ID_RANALOG_LEFT, BTN_ID_RANALOG_RIGHT, val, tick + PAD_REPEAT_DELAY);
+			}
 			else if (axis == AXIS_RY)
+			{
 				pad.raxis.y = val;
+				if (analog_dpad_mode == ANALOG_DPAD_RIGHT || analog_dpad_mode == ANALOG_DPAD_BOTH)
+					PAD_setAnalog(BTN_ID_RANALOG_UP, BTN_ID_RANALOG_DOWN, val, tick + PAD_REPEAT_DELAY);
+			}
 
 			// axis will fire off what looks like a release
 			// before the first press but you can't release
@@ -4115,10 +4147,10 @@ int PAD_anyJustPressed(void) { return pad.just_pressed != BTN_NONE; }
 int PAD_anyPressed(void) { return pad.is_pressed != BTN_NONE; }
 int PAD_anyJustReleased(void) { return pad.just_released != BTN_NONE; }
 
-int PAD_justPressed(int btn) { return pad.just_pressed & btn; }
-int PAD_isPressed(int btn) { return pad.is_pressed & btn; }
-int PAD_justReleased(int btn) { return pad.just_released & btn; }
-int PAD_justRepeated(int btn) { return pad.just_repeated & btn; }
+int PAD_justPressed(uint32_t btn) { return (pad.just_pressed & btn) != 0; }
+int PAD_isPressed(uint32_t btn) { return (pad.is_pressed & btn) != 0; }
+int PAD_justReleased(uint32_t btn) { return (pad.just_released & btn) != 0; }
+int PAD_justRepeated(uint32_t btn) { return (pad.just_repeated & btn) != 0; }
 
 int PAD_tappedBtn(int btn, uint32_t now)
 {

@@ -52,8 +52,8 @@ void input_poll_callback(void) {
 	rewind_pressed = 0;
 	for (int i=0; i<SHORTCUT_COUNT; i++) {
 		ButtonMapping* mapping = &config.shortcuts[i];
-		int btn = 1 << mapping->local;
-		if (btn==BTN_NONE) continue; // not bound
+		if (mapping->local < 0) continue; // not bound
+		uint32_t btn = 1u << mapping->local;
 		if (!mapping->mod || PAD_isPressed(BTN_MENU)) {
 			if (i==SHORTCUT_TOGGLE_FF) {
 				if (PAD_justPressed(btn)) {
@@ -202,9 +202,9 @@ void input_poll_callback(void) {
 	buttons = 0;
 	for (int i=0; config.controls[i].name; i++) {
 		ButtonMapping* mapping = &config.controls[i];
-		int btn = 1 << mapping->local;
-		if (btn==BTN_NONE) continue; // present buttons can still be unbound
-		if (mapping->local >= 0 && mapping->local < LOCAL_BUTTON_COUNT && (consumed_mask >> mapping->local) & 1) continue;
+		if (mapping->local < 0) continue; // present buttons can still be unbound
+		uint32_t btn = 1u << mapping->local;
+		if (mapping->local < LOCAL_BUTTON_COUNT && (consumed_mask >> mapping->local) & 1) continue;
 		if (gamepad_type==0) {
 			switch(btn) {
 				case BTN_DPAD_UP:    btn = BTN_UP;    break;

@@ -59,6 +59,10 @@ Manual runs upload build artifacts without creating a tag or publishing a releas
 For packaging changes, `core_run_id` can reuse cores from a successful run after checking that their build inputs are unchanged.
 Tagged releases always rebuild all cores.
 
+Base and All packages built from this branch include [Startup Speeder Upper](https://github.com/pvaibhav/nextui-startup-speeder-upper-pak) in **Tools** for the TrimUI Brick, Brick Hammer, and Brick Pro running TrimUI firmware 1.1.1.
+Installing NextUI leaves boot behaviour unchanged until you open the tool and confirm.
+To update the bundled Pak, change `SPEEDER_VERSION` and `SPEEDER_SHA256` together in the [makefile](makefile).
+
 <hr>
 
 <h4 align="center">

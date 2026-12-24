@@ -96,6 +96,38 @@ to
 
 	bind More Sun = NONE:L3
 
+Analog stick *directions* are bindable too, and use their own labels:
+
+	LS UP    LS DOWN    LS LEFT    LS RIGHT
+	RS UP    RS DOWN    RS LEFT    RS RIGHT
+
+These are separate from `L3`/`R3`, which are the stick *clicks*. In the Controls
+menu you set one by pressing `A` on the entry and then moving the stick, the same
+as pressing a button.
+
+Binding a direction does not stop that stick also acting as the d-pad. That is
+the "Analog as D-Pad" frontend option, which you can pin in `default.cfg` like
+any other option:
+
+	minarch_analog_dpad = Both sticks
+
+Valid values are `Off`, `Left stick`, `Right stick` and `Both sticks`; the
+default is `Both sticks`. Set it to `Off` for a core that reads the sticks as
+real analog input, otherwise a single stick movement reaches the core twice —
+once as an axis and once as a d-pad press.
+
+For cores that offer a choice of controller (anything that sends
+`RETRO_ENVIRONMENT_SET_CONTROLLER_INFO` with more than one pad, eg. PlayStation)
+the Controls menu gains a "Controller" entry listing exactly what the core
+reported. Selecting an analog controller there suppresses the d-pad doubling on
+its own, so "Analog as D-Pad" does not need changing as well. The choice is
+saved as a libretro device id:
+
+	minarch_gamepad_device = 517
+
+Older configs used `minarch_gamepad_type` with a list index instead; that key is
+still read for backwards compatibility but is no longer written.
+
 # Brightness and Volume
 
 Some binaries insist on resetting brightness (eg. DinguxCommander on the 40xxH stock firmware) or volume (eg. ppssppSDL everywhere) on every launch. To keep this in sync with NextUI's global settings there's syncsettings.elf. It waits one second then restores NextUI's current brightness and volume settings. In most cases you can just launch it as a daemon before launching the binary:

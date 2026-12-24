@@ -175,6 +175,10 @@ When the device is left idle it will enter light sleep. Light sleep turns the sc
 
 After two minutes the device will go into deep sleep. The leds will turn completely off.
 
+### Trimui Brick Pro LED settings
+
+After installing the LED slot-order update, delete `.userdata/shared/ledsettings_brickpro.txt` once. LedControl recreates it with the new trigger and joystick order the next time it opens. This resets the Brick Pro's LED settings.
+
 ---
 
 ## What about X feature?

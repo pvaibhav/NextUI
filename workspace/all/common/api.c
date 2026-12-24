@@ -915,7 +915,6 @@ static void LEDS_unlock(int old_cancel)
 	pthread_setcancelstate(old_cancel, NULL);
 }
 
-void GFX_setAmbientColor(const void *data, unsigned width, unsigned height, size_t pitch, int is_rgb565, int mode)
 // last-resort bounds check: this file is platform agnostic and MAX_LIGHTS varies
 // (2 on h700, 5 on tg5040), so never assume a slot exists. Callers additionally
 // gate on LEDS_getCount(), which is what the *device* actually has -- that is
@@ -928,6 +927,8 @@ static void GFX_setAmbientLight(int index, uint32_t color)
 	lightsAmbient[index].color1 = color;
 	lightsAmbient[index].effect = 4;
 }
+
+void GFX_setAmbientColor(const void *data, unsigned width, unsigned height, size_t pitch, int is_rgb565, int mode)
 {
 	if (mode == 0)
 		return;
@@ -948,6 +949,14 @@ static void GFX_setAmbientLight(int index, uint32_t color)
 	// a MAX_LIGHTS array and slot 3 is out of bounds on a 2-light device.
 	int count = LEDS_getCount();
 	int old_cancel = LEDS_lock();
+
+	// lightsAmbient[] persists between calls and only the slots the current mode
+	// selects get written, so a zone dropped by a mode change would otherwise
+	// stay stuck on the colour the previous mode left there (eg. Brick Pro's
+	// joystick rings going All -> LR). Start every frame from the user's
+	// configured values and let the mode paint over them.
+	for (int i = 0; i < count; i++)
+		lightsAmbient[i] = lightsDefault[i];
 
 	if ((mode == 1 || mode == 2 || mode == 5) && count > 2)
 	{

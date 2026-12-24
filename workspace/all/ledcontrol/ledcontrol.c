@@ -294,7 +294,7 @@ int main(int argc, char *argv[])
         combinedBrightness = 0;
     }
     else if (exactMatch("brickpro", device)) {
-        const char *brickpro_names[] = {"F1 key", "F2 key", "Top bar", "Joysticks", "Triggers"};
+        const char *brickpro_names[] = {"F1 key", "F2 key", "Top bar", "L&R triggers", "Joysticks"};
         memcpy(lightnames, brickpro_names, sizeof(brickpro_names)); // Copy values
         combinedBrightness = 0;
     } else {

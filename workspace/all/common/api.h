@@ -543,6 +543,9 @@ enum {
 	ANALOG_DPAD_BOTH,
 };
 void PAD_setAnalogDpadMode(int mode);
+// platforms with their own PLAT_pollInput need this to gate their own
+// axis digitising the same way the fallback implementation does
+int PAD_getAnalogDpadMode(void);
 
 void PAD_reset(void);
 int PAD_anyJustPressed(void);

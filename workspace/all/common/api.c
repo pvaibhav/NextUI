@@ -3600,6 +3600,11 @@ void PAD_setAnalogDpadMode(int mode)
 		BTN_RANALOG_UP | BTN_RANALOG_DOWN | BTN_RANALOG_LEFT | BTN_RANALOG_RIGHT);
 }
 
+int PAD_getAnalogDpadMode(void)
+{
+	return analog_dpad_mode;
+}
+
 void PAD_reset(void)
 {
 	// LOG_info("PAD_reset");
